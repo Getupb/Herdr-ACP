@@ -16,7 +16,12 @@ pub(super) fn render_collapsed(
     let height = usize::from(area.height);
     hits.agent_max_scroll = rows.len().saturating_sub(height);
     *agent_scroll = (*agent_scroll).min(hits.agent_max_scroll);
-    for (index, row) in rows.into_iter().skip(*agent_scroll).take(height).enumerate() {
+    for (index, row) in rows
+        .into_iter()
+        .skip(*agent_scroll)
+        .take(height)
+        .enumerate()
+    {
         let rect = Rect::new(area.x, area.y + index as u16, area.width, 1);
         if row.agent.focused {
             buffer.set_style(rect, Style::default().bg(config.palette.active_row_bg));
@@ -144,9 +149,17 @@ fn agent_rows(
         .iter()
         .filter_map(|endpoint| {
             endpoint.snapshot.as_deref().map(|snapshot| {
-                let legacy_main = snapshot.focused_workspace_id.as_deref().and_then(|workspace| {
-                    legacy_main_tab_id(snapshot, workspace, endpoint.endpoint_id.is_local() && super::actions::acp_native_tabs_mode())
-                });
+                let legacy_main = snapshot
+                    .focused_workspace_id
+                    .as_deref()
+                    .and_then(|workspace| {
+                        legacy_main_tab_id(
+                            snapshot,
+                            workspace,
+                            endpoint.endpoint_id.is_local()
+                                && super::actions::acp_native_tabs_mode(),
+                        )
+                    });
                 snapshot
                     .agents
                     .iter()

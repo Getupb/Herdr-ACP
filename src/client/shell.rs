@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
-mod outputs;
+mod acp_settings;
+mod acp_tab_controls;
+mod acp_tab_picker;
 mod appearance;
 mod appearance_image;
-mod acp_settings;
-mod acp_tab_picker;
-mod acp_tab_controls;
+mod outputs;
 use acp_tab_controls::{AcpPromptTarget, ClientAcpTabControls};
 use acp_tab_picker::ClientAcpTabPicker;
 mod actions;
@@ -221,7 +221,6 @@ fn status_priority(status: crate::api::schema::AgentStatus) -> u8 {
     }
 }
 
-
 fn legacy_main_tab_id<'a>(
     snapshot: &'a ClientShellSnapshot,
     workspace: &str,
@@ -235,11 +234,18 @@ fn legacy_main_tab_id<'a>(
     };
     let mut panes = snapshot.panes.iter().filter(is_shared);
     if panes.clone().any(|pane| {
-        snapshot.tabs.iter().any(|tab| tab.tab_id == pane.tab_id && tab.label == "main")
+        snapshot
+            .tabs
+            .iter()
+            .any(|tab| tab.tab_id == pane.tab_id && tab.label == "main")
     }) {
         return None;
     }
-    panes.clone().find(|pane| pane.focused).or_else(|| panes.next()).map(|pane| pane.tab_id.as_str())
+    panes
+        .clone()
+        .find(|pane| pane.focused)
+        .or_else(|| panes.next())
+        .map(|pane| pane.tab_id.as_str())
 }
 
 fn client_tab_title<'a>(tab: &'a ClientShellTab, legacy_main_tab: Option<&str>) -> &'a str {

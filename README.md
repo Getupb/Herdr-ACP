@@ -1,87 +1,63 @@
-> **Herdr ACP v0.0.1** is an independent fork of [Herdr](https://github.com/herdrdev/herdr). It adds native ACP team coordination, CLI and ACP connection settings, agent tabs, an outputs sidebar, and English/Simplified Chinese UI. Use [the Windows setup guide](extensions/acp-team/README.zh-CN.md) and `Start-Herdr-ACP.cmd` for this fork. Upstream download and installer links below are for Herdr, not Herdr ACP.
+# Herdr ACP
 
-# herdr
+简体中文 | [English](README.en.md)
 
+## 简介
 
-<p align="center">
-  <img src="assets/logo.png" alt="herdr" width="100" />
-</p>
+Herdr ACP 是基于 [Herdr](https://github.com/herdrdev/herdr) 的原生终端工作区。通过 ACP，多个智能体可以在同一个终端里组队、分工并互相通信。CLI 登录、模型设置和任务输出各有统一入口，不必来回切工具。欢迎体验！
 
-<p align="center">
-  <a href="https://herdr.dev">herdr.dev</a> · <a href="#install">install</a> · <a href="https://herdr.dev/docs/quick-start/">quick start</a> · <a href="https://herdr.dev/docs/">docs</a>
-</p>
+![六张界面截图轮播：三种自定义背景与终端浅色、终端蓝色、草莓印象](docs/screenshots/themes-carousel.gif)
 
-<p align="center">
-  English · <a href="README.zh-CN.md">简体中文</a>
-</p>
+### ACP 通信流程
 
-<p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-666666?labelColor=333333" alt="Apache 2.0 license" /></a>
-  <a href="https://github.com/herdrdev/herdr/releases"><img src="https://img.shields.io/github/downloads/herdrdev/herdr/total?labelColor=333333&color=666666" alt="total GitHub release downloads" /></a>
-  <a href="https://github.com/herdrdev/herdr/stargazers"><img src="https://img.shields.io/github/stars/herdrdev/herdr?labelColor=333333&color=666666&logo=github" alt="GitHub stars" /></a>
-  <a href="https://github.com/herdrdev/herdr/releases/latest"><img src="https://img.shields.io/github/v/release/herdrdev/herdr?label=release&labelColor=333333&color=666666" alt="latest stable release" /></a>
-  <a href="https://formulae.brew.sh/formula/herdr"><img src="https://img.shields.io/homebrew/v/herdr?label=homebrew&labelColor=333333&color=666666" alt="Homebrew version" /></a>
-  <a href="https://x.com/herdrdev"><img src="https://img.shields.io/badge/follow-%40herdrdev-000000?logo=x&logoColor=white" alt="follow @herdrdev on X" /></a>
-</p>
-
----
-
-https://github.com/user-attachments/assets/043ec09f-4bdd-41d5-aee0-8fda6b83e267
-
-**the runtime your coding agents live on.**
-
-- **detach without stopping work** — herdr keeps terminals running in a background server when you close the client or lose your SSH connection. after a server or machine restart, herdr restores the saved layout and can resume supported agent sessions; the original processes do not survive. [session state →](https://herdr.dev/docs/session-state/)
-- **several machines, one window** — keep local work and saved ssh machines together, with a combined agent list and independent reconnects. [remote machines →](https://herdr.dev/docs/connecting-machines/)
-- **never hunt for the stuck one** — every pane is marked working, blocked, or idle. when an agent stops and needs an answer, herdr says so.
-- **agent-native** — agents drive herdr through the cli and socket api: they can spawn panes, prompt each other, and wait until another agent is genuinely blocked. [agent skill →](https://herdr.dev/docs/agent-skill/)
-- **runs what you already run** — claude code, codex, cursor, opencode, grok and the rest. herdr doesn't wrap or replace them; it owns their terminals. building an agent? [add herdr support →](https://herdr.dev/docs/add-herdr-support/)
-- **keyboard and mouse, both first-class** — tmux-style prefix keys *and* click, drag, split. pick per moment, not per tool.
-- **plugins** — extend panes and workflows. [browse the marketplace →](https://herdr.dev/plugins/)
-- **one rust binary, no electron** — runs in whatever terminal you already use.
-
----
-
-## install
-
-```bash
-curl -fsSL https://herdr.dev/install.sh | sh
+```mermaid
+flowchart TD
+    U["用户在 main 提交任务"] --> M["主智能体接收任务"]
+    M --> Q{"需要分工吗？"}
+    Q -->|不需要| D["主智能体直接处理"]
+    Q -->|需要| T["Herdr 团队协调器按需启动或复用已接入的 ACP 会话"]
+    T -->|经 ACP 派发| A["成员 A 执行子任务"]
+    T -->|可并行派发| B["成员 B 执行子任务"]
+    A -.->|同级消息| R["协调器转发或暂存"]
+    R -.->|交付消息| B
+    A -->|返回结果| S["主智能体汇总结果和失败项"]
+    B -->|返回结果| S
+    D --> F["在 main 回复用户"]
+    S --> F
 ```
 
-or `brew install herdr` · `mise use -g herdr` · windows: `powershell -ExecutionPolicy Bypass -c "irm https://herdr.dev/install.ps1 | iex"` · [endpoint-protected Windows](https://herdr.dev/docs/windows-beta/) · [binaries](https://github.com/herdrdev/herdr/releases)
+虚线是可选的同级通信，成员无需手动建立连接。普通消息不会启动新任务：忙碌的成员在本轮结束前收取，空闲成员下次接任务时收取。只有已接入且能启动 ACP 会话的成员才能接单。
 
-then start it where the work lives:
+## 致谢
 
-```bash
-herdr
+感谢 [Herdr 的作者与贡献者](https://github.com/herdrdev/herdr/graphs/contributors)，为本项目提供了原生终端工作区的基础。
+
+Herdr ACP 在此基础上加入了多智能体通信。主智能体可以按需分派任务、汇总结果，成员也能互相传递消息，省去用户在多个会话之间来回转述的麻烦。
+
+项目也保留了配置上的自由度：主题可以更换，CLI 和 ACP 接入也可以手动配置，不必局限于预设清单。中国大陆用户可以根据自己的网络和账号条件，把实际可用的 AI 工具集中到同一个工作区管理，也能在日后接入新的工具或适配器。
+
+## 安装
+
+[v0.0.1](https://github.com/Getupb/herdr-acp/releases/tag/v0.0.1) 提供源码，暂不提供预编译安装包。在 Windows 安装 Git、Node.js、Python 3、`just`、Rust（工具链见 `rust-toolchain.toml`）、MSVC 构建工具与 Zig 0.16.0，并将所需命令加入 PATH。然后在 PowerShell 运行：
+
+```powershell
+git clone --branch v0.0.1 --depth 1 https://github.com/Getupb/herdr-acp.git
+cd herdr-acp
+just build
 ```
 
-run your agents, split panes, walk away. `ctrl+b q` detaches, `herdr` reattaches. [quick start →](https://herdr.dev/docs/quick-start/)
+## 部署
 
-## docs
+在构建好的项目根目录运行 `.\Start-Herdr-ACP.cmd`，或双击同名启动器。不需要部署网页服务。
 
-everything lives at [herdr.dev/docs](https://herdr.dev/docs/): [quick start](https://herdr.dev/docs/quick-start/) · [concepts](https://herdr.dev/docs/concepts/) · [supported agents](https://herdr.dev/docs/agents/) · [keyboard](https://herdr.dev/docs/keyboard/) · [configuration](https://herdr.dev/docs/configuration/) · [session state](https://herdr.dev/docs/session-state/) · [connecting machines](https://herdr.dev/docs/connecting-machines/) · [remote](https://herdr.dev/docs/persistence-remote/) · [integrations](https://herdr.dev/docs/integrations/) · [add herdr support to your agent](https://herdr.dev/docs/add-herdr-support/) · [plugins](https://herdr.dev/docs/plugins/) · [socket api](https://herdr.dev/docs/socket-api/)
+1. 打开 **菜单 → 设置 → 连接 → CLI**，扫描并通过厂商入口登录要用的 CLI。
+2. 切到 **ACP**，接入支持的智能体，再选择一个**设为主智能体**。
+3. 回到 `main`，输入第一条任务。需要单独和某个智能体对话，可以用标签栏的 **+**。
 
-## thanks
+## 文档
 
-every past sponsor and backer is listed in [SPONSORS.md](./SPONSORS.md) — thank you 🐑
+[中文图文操作说明](docs/guide.zh-CN.md) · [ACP 扩展与诊断](extensions/acp-team/README.zh-CN.md)
 
-enterprise / partnership: hey@herdr.dev
+## 许可
 
-## agent instructions
-
-if you are an ai agent helping with this repository, read [`AGENTS.md`](./AGENTS.md) before making changes and read [`CONTRIBUTING.md`](./CONTRIBUTING.md) before opening issues or PRs.
-
-## development
-
-```bash
-git clone https://github.com/herdrdev/herdr
-cd herdr
-cargo build --release
-
-just test        # unit tests
-just check       # formatting, tests, and maintenance checks
-```
-
-## license
-
-Herdr is licensed under the [Apache License 2.0](LICENSE).
+本项目沿用 [Apache-2.0 许可证](LICENSE)。

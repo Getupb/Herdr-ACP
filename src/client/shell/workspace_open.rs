@@ -146,7 +146,12 @@ impl ClientShellState {
                 .max_by_key(|workspace| workspace.focused)
         });
         if let Some(workspace) = current.filter(|_| self.routes_tabs_to_acp()) {
-            self.queue_workspace_main(workspace.workspace_id.clone(), Some(folder.into()), WorkspaceMain::Existing, outcome);
+            self.queue_workspace_main(
+                workspace.workspace_id.clone(),
+                Some(folder.into()),
+                WorkspaceMain::Existing,
+                outcome,
+            );
             return;
         }
         let method = match current {
@@ -168,18 +173,18 @@ impl ClientShellState {
 
 #[cfg(windows)]
 fn pick_windows_folder(initial: &str, title: &str) -> FolderResult {
+    use windows::core::PCWSTR;
     use windows::Win32::{
         Foundation::HWND,
         System::Com::{
-            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-            CoTaskMemFree, CoUninitialize,
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
+            COINIT_APARTMENTTHREADED,
         },
         UI::Shell::{
-            FOS_DONTADDTORECENT, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog,
-            IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+            FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
+            FOS_DONTADDTORECENT, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
         },
     };
-    use windows::core::PCWSTR;
     use windows_sys::Win32::{
         System::Console::GetConsoleWindow, UI::WindowsAndMessaging::IsWindowVisible,
     };

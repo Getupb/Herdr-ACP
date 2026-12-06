@@ -241,11 +241,12 @@ fn validate_min_herdr_version(value: Option<&str>) -> Result<String, (&'static s
             "invalid_plugin_min_herdr_version",
             format!(
                 "plugin min_herdr_version must be a semantic version like {}",
-                crate::build_info::BASE_VERSION
+                crate::build_info::UPSTREAM_PLUGIN_COMPAT_VERSION
             ),
         )
     })?;
-    let current = crate::update::Version::current();
+    let current = crate::update::Version::parse(crate::build_info::UPSTREAM_PLUGIN_COMPAT_VERSION);
+    let current = current.expect("invalid upstream plugin compatibility version");
     if required > current {
         return Err((
             "plugin_requires_newer_herdr",

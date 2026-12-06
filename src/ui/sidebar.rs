@@ -310,23 +310,6 @@ fn truncate_branch_middle(branch: &str, max_width: usize) -> String {
     format!("{prefix}…{}", &branch[suffix_start..])
 }
 
-#[cfg(test)]
-mod branch_truncation_tests {
-    use super::*;
-
-    #[test]
-    fn narrow_branch_preserves_the_distinguishing_suffix_and_cell_width() {
-        assert_eq!(
-            truncate_branch_middle("feature/delegate-receipts", 12),
-            "feat…eceipts"
-        );
-        let branch = truncate_branch_middle("功能分支/协同任务", 9);
-        assert!(branch.ends_with("任务"));
-        assert!(display_width(&branch) <= 9);
-        assert_eq!(truncate_branch_middle("main", 9), "main");
-    }
-}
-
 fn apply_token_style(mut style: Style, patch: crate::config::SidebarTokenStyle) -> Style {
     if let Some(foreground) = patch.fg {
         style = style.fg(foreground.ratatui());
@@ -346,4 +329,21 @@ fn apply_token_style(mut style: Style, patch: crate::config::SidebarTokenStyle) 
         };
     }
     style
+}
+
+#[cfg(test)]
+mod branch_truncation_tests {
+    use super::*;
+
+    #[test]
+    fn narrow_branch_preserves_the_distinguishing_suffix_and_cell_width() {
+        assert_eq!(
+            truncate_branch_middle("feature/delegate-receipts", 12),
+            "feat…eceipts"
+        );
+        let branch = truncate_branch_middle("功能分支/协同任务", 9);
+        assert!(branch.ends_with("任务"));
+        assert!(display_width(&branch) <= 9);
+        assert_eq!(truncate_branch_middle("main", 9), "main");
+    }
 }

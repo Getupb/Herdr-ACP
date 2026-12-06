@@ -22,7 +22,8 @@ pub(super) fn render_collapsed(
 ) {
     let palette = &config.palette;
     super::render::render_sidebar_background(buffer, area, palette);
-    let (workspace_area, divider_y, detail_area) = super::sidebar::collapsed_sidebar_sections(area, state.sidebar_section_split);
+    let (workspace_area, divider_y, detail_area) =
+        super::sidebar::collapsed_sidebar_sections(area, state.sidebar_section_split);
     hits.workspace_body = workspace_area;
     let mut total_rows = 0usize;
     let mut selected_row = None;
@@ -210,7 +211,12 @@ pub(super) fn render_collapsed(
     }
     super::endpoint_agents::render_collapsed(
         buffer,
-        Rect::new(detail_area.x, detail_area.y, detail_area.width, detail_area.height.saturating_sub(1)),
+        Rect::new(
+            detail_area.x,
+            detail_area.y,
+            detail_area.width,
+            detail_area.height.saturating_sub(1),
+        ),
         state.endpoints,
         state.active_endpoint_id,
         config,
@@ -300,7 +306,9 @@ pub(super) fn render_expanded(
         workspace_area.x,
         workspace_area.y.saturating_add(WORKSPACE_HEADER_ROWS),
         workspace_area.width,
-        workspace_area.height.saturating_sub(WORKSPACE_HEADER_ROWS + 1),
+        workspace_area
+            .height
+            .saturating_sub(WORKSPACE_HEADER_ROWS + 1),
     );
     hits.workspace_body = body;
     let row_heights = rows

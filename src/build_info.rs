@@ -2,6 +2,10 @@
 
 pub const BASE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Upstream Herdr baseline for plugin manifests, independent of ACP release numbering.
+/// Update this when rebasing onto a new upstream plugin API baseline.
+pub const UPSTREAM_PLUGIN_COMPAT_VERSION: &str = "0.9.5";
+
 // This independently versioned distribution must not use upstream binary updates.
 pub const IS_ACP_FORK: bool = true;
 

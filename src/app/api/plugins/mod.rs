@@ -1333,6 +1333,32 @@ command = ["echo", " a", "first "]
     }
 
     #[test]
+    fn plugin_compatibility_uses_upstream_baseline_not_distribution_version() {
+        let baseline = crate::build_info::UPSTREAM_PLUGIN_COMPAT_VERSION;
+        let version = crate::update::Version::parse(baseline).unwrap();
+        let next_major = format!("{}.0.0", version.major + 1);
+        for (name, required, compatible) in [
+            ("baseline", baseline, true),
+            ("newer", next_major.as_str(), false),
+        ] {
+            let root = unique_temp_path(name);
+            write_manifest_content(
+                &root,
+                &format!(
+                    "id = \"example.{name}\"\nname = \"Version check\"\nversion = \"0.1.0\"\nmin_herdr_version = \"{required}\"\nplatforms = [\"linux\", \"macos\", \"windows\"]\n"
+                ),
+            );
+            let result = load_plugin_manifest(&root.display().to_string(), true);
+            let _ = std::fs::remove_dir_all(root);
+            if compatible {
+                assert!(result.is_ok(), "{result:?}");
+            } else {
+                assert!(matches!(result, Err(("plugin_requires_newer_herdr", _))));
+            }
+        }
+    }
+
+    #[test]
     fn link_rejects_invalid_min_herdr_versions() {
         let cases = [
             (
