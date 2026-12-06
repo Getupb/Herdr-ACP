@@ -60,7 +60,8 @@ fn client_selection_uses_host_background_and_repaints_when_it_changes() {
 
     for explicit_appearance in [false, true] {
         let mut config = ClientShellConfig::from_config(&Config::default());
-        config.palette = Palette::terminal();
+        config.palette.panel_bg = Color::Reset;
+        config.palette.surface_dim = Color::DarkGray;
         config.theme_runtime.auto_switch = false;
         let mut state = ClientShellState::new(config);
         state.set_snapshot(Box::new(snapshot()));
@@ -944,9 +945,9 @@ fn navigator_workspace_headings_use_the_active_themes_primary_text() {
     state.set_pane_surface(surface());
     state.open_navigator_overlay();
     for palette in [
-        Palette::catppuccin(),
-        Palette::catppuccin_latte(),
-        Palette::terminal(),
+        Palette::terminal_dark(),
+        Palette::terminal_light(),
+        Palette::terminal_blue(),
     ] {
         state.config.palette = palette;
         let frame = state.compose(106, 30).expect("navigator");

@@ -1,4 +1,103 @@
 use super::*;
+pub(super) fn open_local_acp_tab(
+    params: crate::api::schema::PluginPaneOpenParams,
+    label: Option<String>,
+    workspace_main: Option<shell::WorkspaceMain>,
+) -> Result<(String, Option<String>), String> {
+    use crate::api::schema::{
+        AgentStatus, Method, PaneListParams, PaneRenameParams, PaneTarget, PluginPaneFocusParams,
+        Request, ResponseResult, TabListParams, TabRenameParams, TabTarget,
+    };
+    let api = crate::api::client::ApiClient::local();
+    let request = |id: &str, method| {
+        api.request_with_deadline(
+            &Request {
+                id: id.to_owned(),
+                method,
+            },
+            Duration::from_secs(4),
+        )
+        .map(|response| response.result)
+        .map_err(|error| error.to_string())
+    };
+    let workspace_id = params.workspace_id.clone();
+    if matches!(workspace_main, Some(shell::WorkspaceMain::Existing)) {
+        // The name alone is not enough: verify the dedicated shared ACP pane.
+        let tabs = request("ui:main-tabs", Method::TabList(TabListParams { workspace_id: workspace_id.clone() }))?;
+        let panes = request("ui:main-panes", Method::PaneList(PaneListParams { workspace_id: workspace_id.clone() }))?;
+        if let (ResponseResult::TabList { tabs }, ResponseResult::PaneList { panes }) = (tabs, panes) {
+            for pane in panes.into_iter().filter(|pane| {
+                pane.label.as_deref() == Some("ACP Team Console")
+                    && tabs.iter().any(|tab| tab.tab_id == pane.tab_id && tab.label == "main")
+            }) {
+                if matches!(
+                    request("ui:reuse-main", Method::PluginPaneFocus(PluginPaneFocusParams { pane_id: pane.pane_id })),
+                    Ok(ResponseResult::PluginPaneFocused { plugin_pane })
+                        if plugin_pane.plugin_id == params.plugin_id
+                            && plugin_pane.entrypoint == params.entrypoint
+                            && plugin_pane.pane.tab_id == pane.tab_id
+                ) {
+                    return Ok((pane.tab_id, None));
+                }
+            }
+        }
+    }
+    let response = request("ui:open-acp-tab", Method::PluginPaneOpen(params))?;
+    let ResponseResult::PluginPaneOpened { plugin_pane } = response else {
+        return Err(crate::i18n::tr(
+            "The server did not return the new ACP tab.",
+            "服务器未返回新建的 ACP 标签页。",
+        )
+        .into());
+    };
+    let pane_id = plugin_pane.pane.pane_id;
+    let tab_id = plugin_pane.pane.tab_id;
+    let rename_error = label.and_then(|label| {
+        // A specifically picked Agent must not be mistaken for the launcher's shared
+        // default console, whose native plugin pane label is ACP Team Console.
+        let pane_error = if workspace_main.is_none() {
+            request("ui:rename-acp-pane",
+                Method::PaneRename(PaneRenameParams { pane_id, label: Some(label.clone()) })).err()
+        } else {
+            None // Preserve the shared-console identity when only the tab is named main.
+        };
+        let tab_error = request(
+            "ui:rename-acp-tab",
+            Method::TabRename(TabRenameParams { tab_id: tab_id.clone(), label }),
+        ).err();
+        pane_error.or(tab_error).map(|error| {
+            format!(
+                "{}: {error}",
+                crate::i18n::tr(
+                    "The ACP tab opened, but a label could not be set",
+                    "ACP 标签页已打开，但未能设置名称",
+                )
+            )
+        })
+    });
+    if rename_error.is_none() {
+        if let Some(shell::WorkspaceMain::Fresh { tab, pane }) = workspace_main {
+            // A stock server creates a shell before it can host a plugin tab.
+            // Retire only that background shell, never any pre-existing tab.
+            let old = request("ui:workspace-placeholder-info", Method::PaneGet(PaneTarget {
+                pane_id: pane.pane_id.clone(),
+            }));
+            let tabs = request("ui:workspace-placeholder-tabs", Method::TabList(TabListParams { workspace_id }));
+            let safe_pane = matches!(old, Ok(ResponseResult::PaneInfo { pane: ref current })
+                if current.terminal_id == pane.terminal_id && current.tab_id == tab.tab_id
+                    && !current.focused && current.label.is_none() && current.agent_status == AgentStatus::Unknown
+                    && current.revision <= pane.revision.saturating_add(1));
+            let safe_tabs = matches!(tabs, Ok(ResponseResult::TabList { tabs: ref rows })
+                if rows.len() == 2 && rows.iter().any(|item| item.tab_id == tab_id && item.label == "main")
+                    && rows.iter().any(|item| item.tab_id == tab.tab_id && !item.focused
+                        && item.label == tab.label && item.pane_count == 1));
+            if safe_pane && safe_tabs {
+                let _ = request("ui:close-new-placeholder", Method::TabClose(TabTarget { tab_id: tab.tab_id }));
+            }
+        }
+    }
+    Ok((tab_id, rename_error))
+}
 
 pub(super) fn dispatch_client_shell_actions(
     actions: Vec<shell::ClientShellAction>,
@@ -33,6 +132,28 @@ pub(super) fn dispatch_client_shell_actions(
                     repaint |= shell.cancel_endpoint_request(&request.id);
                 }
             }
+            shell::ClientShellAction::OpenLocalAcpTab {
+                boot_id,
+                params,
+                label,
+                focus,
+                workspace_main,
+            } => {
+                if endpoints.active_id().is_local() && endpoints.active_surface_available() {
+                    *scheduled_activation = Some(ClientLoopEvent::OpenLocalAcpTab {
+                        boot_id,
+                        params,
+                        label,
+                        focus,
+                        workspace_main,
+                    });
+                } else if let Some(shell) = shell.as_deref_mut() {
+                    repaint |= shell.report_acp_tab_error(
+                        crate::i18n::tr("The local session is not ready.", "本机会话尚未就绪。")
+                            .into(),
+                    );
+                }
+            }
             shell::ClientShellAction::ClipboardWrite(bytes) => {
                 if crate::selection::write_osc52_bytes(&bytes) {
                     if let Some(shell) = shell.as_deref_mut() {
@@ -55,7 +176,7 @@ pub(super) fn dispatch_client_shell_actions(
                     match crate::platform::open_url(&url) {
                         Ok(Some(child)) => detached_process_children.push(child),
                         Ok(None) => {}
-                        Err(err) => warn!(err = %err, url = %url, "failed to open pane URL"),
+                        Err(err) => warn!(err = %err, "failed to open pane URL"),
                     }
                 }
             }
@@ -250,7 +371,11 @@ pub(super) fn begin_endpoint_activation(
         });
         if let Some(shell) = state.shell.as_mut() {
             shell.receive_endpoint_unavailable(
-                "Local is reconnecting; selection will resume when it is ready".into(),
+                crate::i18n::tr(
+                    "Local is reconnecting; selection will resume when it is ready",
+                    "正在重新连接本机，连接成功后将恢复所选项目",
+                )
+                .into(),
             );
         }
         return Ok(());
@@ -644,7 +769,11 @@ pub(super) fn handle_endpoint_attention(
             .endpoint_disconnected(
                 endpoints,
                 endpoint_id,
-                "endpoint reported attention while activating".into(),
+                crate::i18n::tr(
+                    "endpoint reported attention while activating",
+                    "端点在切换时需要处理",
+                )
+                .into(),
             );
         if let endpoint::ActivationRollback::Unavailable(error) = outcome {
             *pending_activation = None;

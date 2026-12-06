@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 
 /// A client-only preview. Snapshot identity prevents Enter from using a reused workspace ID.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,7 +172,11 @@ impl ClientShellState {
         };
         if !self.navigation_target_valid(&target) {
             self.receive_endpoint_unavailable(
-                "Workspace is no longer available; select a connected workspace".into(),
+                tr(
+                    "Workspace is no longer available; select a connected workspace",
+                    "工作区已不可用，请选择已连接的工作区",
+                )
+                .into(),
             );
             outcome.repaint = true;
             return;

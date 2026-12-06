@@ -252,10 +252,10 @@ Choose a built-in theme:
 
 ```toml
 [theme]
-name = "catppuccin"
+name = "terminal-dark"
 ```
 
-Search `theme.name` in the [Config reference](/docs/config-reference/) for every built-in theme. Use `terminal` when you want Herdr UI colors to follow your host terminal's ANSI palette.
+Herdr includes three terminal presets and six impression presets.
 
 On Unix, Herdr also re-reads the host terminal's colors when redrawing after a resize or `SIGWINCH`. If your theme switcher changes terminal colors through OSC without a light/dark notification, send `kill -WINCH <client-pid>` after applying the new palette. Target the attached Herdr client, not the server; existing panes stay running. Direct `herdr terminal attach` sessions leave palette queries to the attached application.
 
@@ -263,13 +263,13 @@ To let Herdr switch its own UI theme when the host terminal reports a light/dark
 
 ```toml
 [theme]
-name = "catppuccin"
+name = "terminal-dark"
 auto_switch = true
-light_name = "catppuccin-latte"
-dark_name = "catppuccin"
+light_name = "terminal-light"
+dark_name = "terminal-dark"
 ```
 
-`auto_switch` defaults to `false`, so existing theme configs keep manual behavior. If `light_name` or `dark_name` is omitted, Herdr uses the matching built-in sibling for the configured `name` when one exists, such as `tokyo-night`/`tokyo-night-day` or `gruvbox`/`gruvbox-light`. Manual theme selection in Settings disables `auto_switch`.
+Without explicit mode overrides, Terminal Blue stays blue in dark mode and the impression presets retain their colors in light mode. Other modes use Terminal Dark or Terminal Light. Manual selection disables auto-switching.
 
 You can override individual colors:
 

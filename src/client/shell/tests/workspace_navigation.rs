@@ -78,7 +78,6 @@ fn local_navigation_highlight_stays_visible_with_terminal_theme() {
     for compact in [false, true] {
         for selection_bg in [Color::Reset, Color::Rgb(70, 63, 93)] {
             let mut config = ClientShellConfig::from_config(&Config::default());
-            config.palette = Palette::terminal();
             config.palette.selection_bg = selection_bg;
             let expected_bg = if selection_bg == Color::Reset {
                 config.palette.active_row_bg
@@ -149,13 +148,14 @@ fn local_navigation_highlight_stays_visible_with_terminal_theme() {
 #[test]
 fn navigation_highlights_only_the_preview_and_activates_on_enter() {
     for (compact, cols) in [(true, 100), (false, 100), (false, 44)] {
-        for terminal_theme in [false, true] {
+        for reset_selection in [false, true] {
             let (mut state, remote) = navigation_state(workspaces(2));
             state.sidebar_collapsed = compact;
-            if terminal_theme {
-                state.config.palette = Palette::terminal();
+            if reset_selection {
+                state.config.palette.selection_bg = ratatui::style::Color::Reset;
+                state.config.palette.surface0 = ratatui::style::Color::Reset;
             }
-            state.compose(cols, 28).unwrap();
+            state.compose(cols, 34).unwrap();
             enter_navigation(&mut state);
             for (endpoint, collision, steps) in [
                 (&ClientEndpointId::Local, &remote, 1),
@@ -166,7 +166,7 @@ fn navigation_highlights_only_the_preview_and_activates_on_enter() {
                 }
                 assert_selected(&state, endpoint, "ws_2");
                 let buffer = state
-                    .compose(cols, 28)
+                    .compose(cols, 34)
                     .unwrap()
                     .to_ratatui_buffer()
                     .unwrap();
@@ -188,7 +188,7 @@ fn navigation_highlights_only_the_preview_and_activates_on_enter() {
                 assert_ne!(buffer[(other.x + 2, other.y)].bg, color);
                 assert_eq!(
                     buffer[(focused.x + 2, focused.y)].bg,
-                    if terminal_theme {
+                    if reset_selection {
                         if cols == 44 {
                             palette.panel_bg
                         } else {
@@ -587,7 +587,7 @@ fn aggregate_navigation_reveals_overflow_and_preserves_order() {
 
 fn local_navigation_state(compact: bool) -> ClientShellState {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
-    state.config.palette = Palette::terminal();
+    state.config.palette.selection_bg = ratatui::style::Color::Reset;
     state.sidebar_collapsed = compact;
     state.set_snapshot(Box::new(workspaces(3)));
     state.set_pane_surface(surface());

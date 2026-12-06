@@ -12,6 +12,7 @@ pub(crate) fn render_tab_bar(
     tab_scroll: &mut usize,
     reveal_focused_tab: &mut bool,
     tab_drag_insert_index: Option<usize>,
+    acp_tabs: bool,
     hits: &mut ShellHitMap,
 ) {
     let palette = &config.palette;
@@ -21,10 +22,11 @@ pub(crate) fn render_tab_bar(
         .iter()
         .filter(|tab| Some(tab.workspace_id.as_str()) == snapshot.focused_workspace_id.as_deref())
         .collect::<Vec<_>>();
+    let shared = snapshot.focused_workspace_id.as_deref().and_then(|workspace| legacy_main_tab_id(snapshot, workspace, acp_tabs));
     let desired_widths = tabs
         .iter()
         .map(|tab| {
-            let label = tab_label(tab);
+            let label = tab_label(tab, shared);
             display_width(&label).saturating_add(4).max(MIN_TAB_WIDTH)
         })
         .collect::<Vec<_>>();
@@ -92,7 +94,7 @@ pub(crate) fn render_tab_bar(
     let mut first_visible = None;
     let mut last_visible = None;
     for (index, tab) in tabs.iter().enumerate().skip(*tab_scroll) {
-        let name = tab_label(tab);
+        let name = tab_label(tab, shared);
         let desired = desired_widths[index];
         let remaining = tab_right.saturating_sub(x);
         let width = desired.min(remaining);
@@ -371,17 +373,32 @@ fn max_tab_scroll(widths: &[u16], available: u16) -> usize {
     start
 }
 
-fn tab_label(tab: &ClientShellTab) -> String {
+fn tab_label(tab: &ClientShellTab, legacy_main_tab: Option<&str>) -> String {
+    let label = client_tab_title(tab, legacy_main_tab);
     if tab.zoomed {
-        format!("{} Z", tab.label)
+        format!("{} {}", label, crate::i18n::tr("Z", "放大"))
     } else {
-        tab.label.clone()
+        label.to_owned()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::max_tab_scroll;
+    use super::*;
+
+    #[test]
+    fn legacy_default_title_is_an_alias_only_for_the_unnamed_shared_tab() {
+        let mut snapshot = crate::client::shell::tests::snapshot();
+        snapshot.panes[0].label = Some("ACP Team Console".into());
+        let shared = legacy_main_tab_id(&snapshot, "ws_1", true);
+        assert_eq!(shared, Some("tab_1"));
+        assert_eq!(tab_label(&snapshot.tabs[0], shared), "main");
+        assert_eq!(tab_label(&snapshot.tabs[0], legacy_main_tab_id(&snapshot, "ws_1", false)), "1");
+        snapshot.tabs[0].custom_label = true;
+        assert_eq!(tab_label(&snapshot.tabs[0], legacy_main_tab_id(&snapshot, "ws_1", true)), "1");
+        snapshot.panes[0].label = Some("Codex CLI".into());
+        assert!(legacy_main_tab_id(&snapshot, "ws_1", true).is_none());
+    }
 
     #[test]
     fn trailing_scroll_limit_accounts_for_full_widths_and_separators() {

@@ -635,9 +635,10 @@ fn pane_cycle_last_and_agent_actions_resolve_to_stable_pane_ids() {
         crate::api::schema::Method::PaneFocus(target) if target.pane_id == "pane_1"
     ));
 
+    // The newest agent is row zero regardless of its pane's spatial index.
     let mut agent = ClientShellInput::default();
     state.record_binding(
-        crate::input::KeybindMatch::Action(crate::input::KeybindAction::FocusAgent(1)),
+        crate::input::KeybindMatch::Action(crate::input::KeybindAction::FocusAgent(0)),
         &mut agent,
     );
     let [ClientShellAction::Endpoint { request, .. }] = &agent.actions[..] else {
@@ -959,61 +960,52 @@ fn active_agent_view_controls_sidebar_order_and_focus_indices() {
 }
 
 #[test]
-fn agent_sort_toggle_is_client_local_and_persists_per_endpoint() {
-    let path = std::env::temp_dir().join(format!(
-        "herdr-shell-agent-sort-{}-{}.json",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock after epoch")
-            .as_nanos()
-    ));
+fn default_local_agents_follow_latest_activity_without_a_sort_toggle() {
     let mut projected = snapshot();
-    projected.agents.push(ClientShellAgent {
+    let mut pane = projected.panes[0].clone();
+    pane.pane_id = "pane_2".into();
+    pane.focused = false;
+    projected.panes.push(pane);
+    let blocked = ClientShellAgent {
         pane_id: "pane_1".into(),
         workspace_id: "ws_1".into(),
         tab_id: "tab_1".into(),
-        name: Some("pi".into()),
+        name: Some("earlier".into()),
         display_agent: None,
         agent: Some("pi".into()),
         title: None,
         terminal_title: None,
         terminal_title_stripped: None,
-        agent_status: AgentStatus::Working,
+        agent_status: AgentStatus::Blocked,
         state_change_seq: 1,
         state_labels: Vec::new(),
         tokens: Vec::new(),
         focused: true,
-    });
-    let config =
-        ClientShellConfig::from_config(&Config::default()).with_preferences_path(path.clone());
-    let mut state = ClientShellState::new(config);
+    };
+    let recent = ClientShellAgent {
+        pane_id: "pane_2".into(),
+        name: Some("recent".into()),
+        agent_status: AgentStatus::Working,
+        state_change_seq: 2,
+        focused: false,
+        ..blocked.clone()
+    };
+    projected.agents = vec![blocked, recent];
+    let mut config = Config::default();
+    config.ui.agent_panel_sort = crate::config::AgentPanelSortConfig::Priority;
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
     state.set_snapshot(Box::new(projected));
     state.set_pane_surface(surface());
-    state.compose(106, 30).expect("agent sidebar frame");
-    let toggle = state.hits.agent_sort_toggle;
-
-    let click = state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: toggle.x,
-        row: toggle.y,
-        modifiers: KeyModifiers::empty(),
-    })]);
-
-    assert_eq!(
-        state.config.agent_panel_sort,
-        crate::config::AgentPanelSortConfig::Priority
-    );
-    assert!(click.actions.is_empty());
-    let reloaded_config =
-        ClientShellConfig::from_config(&Config::default()).with_preferences_path(path.clone());
-    let reloaded = ClientShellState::new(reloaded_config);
-    assert_eq!(
-        reloaded.config.agent_panel_sort,
-        crate::config::AgentPanelSortConfig::Priority
-    );
-    assert!(reloaded.agent_panel_sort_manual);
-    std::fs::remove_file(path).expect("remove agent sort preferences");
+    let frame = state.compose(106, 30).expect("agent sidebar frame");
+    assert!(state.hits.agent_sort_toggle.is_empty());
+    assert_eq!(state.hits.agents[0].1, "pane_2");
+    assert_eq!(state.hits.agents[1].1, "pane_1");
+    let recent_row = state.hits.agents[0].0;
+    let buf = frame.to_ratatui_buffer().expect("agent sidebar buffer");
+    let row_text = (recent_row.x..recent_row.right())
+        .map(|x| buf[(x, recent_row.bottom() - 1)].symbol())
+        .collect::<String>();
+    assert!(row_text.contains("working"), "row: {row_text}");
 }
 
 #[test]

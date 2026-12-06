@@ -12,6 +12,40 @@ const INVALID_AGENT_TIMEOUT_MESSAGE: &str =
     "agent start timeout must be greater than 3000ms and at most 300000ms";
 const INVALID_AGENT_NAME_MESSAGE: &str = "agent name must start with a lowercase letter and contain only lowercase letters, digits, '-' or '_' (1-32 characters)";
 
+/// Translate a human-readable failure in the local UI, never the JSON-RPC
+/// response or its stable error code. Unknown diagnostics pass through intact.
+pub(crate) fn localized_agent_error(code: &str, message: String) -> String {
+    if !crate::i18n::is_zh() {
+        return message;
+    }
+    localized_agent_message(code, &message).unwrap_or(message)
+}
+
+fn localized_agent_message(code: &str, msg: &str) -> Option<String> {
+    let between = |start: &str, end: &str| msg.strip_prefix(start)?.strip_suffix(end);
+    Some(match (code, msg) {
+        ("invalid_agent_name", INVALID_AGENT_NAME_MESSAGE) => "智能体名称须以小写字母开头，只能包含小写字母、数字、减号或下划线，长度为 1 到 32 个字符。".into(),
+        ("invalid_agent_timeout", INVALID_AGENT_TIMEOUT_MESSAGE) => "智能体启动时限须大于 3000 毫秒且不超过 300000 毫秒。".into(),
+        ("invalid_agent_argument", "agent arguments cannot be encoded safely for the target shell") => "无法为目标 Shell 安全地编码智能体参数。".into(),
+        ("agent_not_found", "agent target does not currently host an agent") => "指定的终端当前没有运行智能体。".into(),
+        ("agent_launch_pending", "agent name cannot change while startup is pending") => "智能体正在启动，此时无法更名。".into(),
+        ("unsupported_agent_kind", _) => format!("不支持交互式智能体类型：{}", msg.strip_prefix("unsupported interactive agent kind ")?),
+        ("agent_pane_not_found", _) => format!("找不到目标窗格：{}", between("agent target pane ", " not found")?),
+        ("agent_pane_busy", _) => format!("目标窗格 {} 当前不是可用的 Shell。", between("agent target pane ", " is not an available shell")?),
+        ("agent_pane_unavailable", _) => format!("目标窗格 {} 没有正在运行的终端。", between("agent target pane ", " has no live terminal")?),
+        ("agent_not_found", _) => format!("找不到目标智能体：{}", between("agent target ", " not found")?),
+        ("agent_name_taken", _) => {
+            let (name, candidates) = msg.strip_prefix("agent name ")?.split_once(" is already used; candidates: ")?;
+            format!("智能体名称 {name} 已被使用。候选项：{candidates}")
+        }
+        ("agent_target_ambiguous", _) => {
+            let (name, candidates) = msg.strip_prefix("agent target ")?.split_once(" is ambiguous; candidates: ")?;
+            format!("有多个智能体匹配 {name}。候选项：{candidates}")
+        }
+        _ => return None,
+    })
+}
+
 fn valid_agent_name(name: &str) -> bool {
     let mut chars = name.chars();
     matches!(chars.next(), Some('a'..='z'))
@@ -479,6 +513,19 @@ pub(super) enum AgentRenameError {
 #[cfg(test)]
 mod tests {
     use super::valid_agent_name;
+
+    #[test]
+    fn human_error_preserves_protocol_details_and_unknown_messages() {
+        let msg = "agent name llm is already used; candidates: terminal_id=term_7 cwd=C:\\work";
+        let text = super::localized_agent_message("agent_name_taken", msg).unwrap();
+        assert!(text.contains("llm"));
+        assert!(text.contains("terminal_id=term_7 cwd=C:\\work"));
+        assert!(
+            super::localized_agent_message("agent_name_taken", "server added a new message")
+                .is_none()
+        );
+        assert!(super::localized_agent_message("third_party_code", msg).is_none());
+    }
 
     #[test]
     fn agent_names_use_a_small_cli_safe_grammar() {

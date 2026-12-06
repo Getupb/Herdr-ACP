@@ -46,7 +46,11 @@ impl PendingEndpointActivation {
     ) -> Result<Self, ActivationBeginError> {
         resize_geometry(&resize).ok_or_else(|| {
             ActivationBeginError::Preflight(
-                "endpoint activation did not include a surface resize".to_owned(),
+                crate::i18n::tr(
+                    "endpoint activation did not include a surface resize",
+                    "激活端点时缺少显示区域尺寸",
+                )
+                .to_owned(),
             )
         })?;
         let source_id = endpoints.active_id().clone();
@@ -73,7 +77,11 @@ impl PendingEndpointActivation {
             .is_some_and(|connection| connection.negotiation.supports_surface_interest());
         if !source_compatible || !target_compatible {
             return Err(ActivationBeginError::Preflight(
-                "endpoint must be updated before it can join the selected surface".into(),
+                crate::i18n::tr(
+                    "endpoint must be updated before it can join the selected surface",
+                    "此端点须先更新，才能接管选定的显示区域",
+                )
+                .into(),
             ));
         }
 
@@ -154,7 +162,11 @@ impl PendingEndpointActivation {
             &crate::protocol::ClientMessage::ClientShellFocus { focused: false },
         ) != EndpointSendOutcome::Sent
         {
-            return Err("source endpoint focus revoke could not be sent".into());
+            return Err(crate::i18n::tr(
+                "source endpoint focus revoke could not be sent",
+                "无法通知原端点释放焦点",
+            )
+            .into());
         }
         let request = surface_interest_request(
             &self.source.boot_id,
@@ -163,7 +175,11 @@ impl PendingEndpointActivation {
         )
         .map_err(|error| error.to_string())?;
         if endpoints.send_to(&self.source.endpoint_id, &request) != EndpointSendOutcome::Sent {
-            return Err("source endpoint release could not be sent".into());
+            return Err(crate::i18n::tr(
+                "source endpoint release could not be sent",
+                "无法向原端点发送释放请求",
+            )
+            .into());
         }
         endpoints.set_surface_active(&self.source.endpoint_id, false);
         Ok(())
@@ -257,7 +273,11 @@ impl PendingEndpointActivation {
         }
         self.rollback(
             endpoints,
-            "endpoint handoff superseded by a newer selection".into(),
+            crate::i18n::tr(
+                "endpoint handoff superseded by a newer selection",
+                "已改为切换到新选定的端点",
+            )
+            .into(),
             false,
         )
     }
@@ -416,7 +436,11 @@ impl PendingEndpointActivation {
                 };
                 if !focus_result_matches(Some(&requested), &result) {
                     return SurfaceActivationProgress::Rejected {
-                        message: "endpoint focus returned an unexpected result".into(),
+                        message: crate::i18n::tr(
+                            "endpoint focus returned an unexpected result",
+                            "端点焦点请求返回了意外结果",
+                        )
+                        .into(),
                         source_release_rejected: false,
                     };
                 }
@@ -446,7 +470,11 @@ impl PendingEndpointActivation {
                 if !self.source_available {
                     return SurfaceActivationProgress::Rejected {
                         message: self.rollback_error.clone().unwrap_or_else(|| {
-                            "the previous endpoint is no longer connected".into()
+                            crate::i18n::tr(
+                                "the previous endpoint is no longer connected",
+                                "原端点已断开连接",
+                            )
+                            .into()
                         }),
                         source_release_rejected: false,
                     };
@@ -617,8 +645,13 @@ impl PendingEndpointActivation {
         resize: crate::protocol::ClientMessage,
         endpoints: &mut EndpointRegistry,
     ) -> Result<(), String> {
-        resize_geometry(&resize)
-            .ok_or_else(|| "endpoint activation did not include a surface resize".to_owned())?;
+        resize_geometry(&resize).ok_or_else(|| {
+            crate::i18n::tr(
+                "endpoint activation did not include a surface resize",
+                "激活端点时缺少显示区域尺寸",
+            )
+            .to_owned()
+        })?;
         self.resize = resize.clone();
         let restart_effects_fence = match &self.phase {
             ActivationPhase::AwaitingPresentationEffects {
@@ -628,7 +661,11 @@ impl PendingEndpointActivation {
         };
         if let Some((lease, completion)) = restart_effects_fence {
             if endpoints.send_to(&lease.endpoint_id, &resize) != EndpointSendOutcome::Sent {
-                return Err("pending endpoint resize could not be sent".into());
+                return Err(crate::i18n::tr(
+                    "pending endpoint resize could not be sent",
+                    "无法向待切换的端点发送尺寸变更",
+                )
+                .into());
             }
             return self.start_presentation_sync(endpoints, lease, completion);
         }
@@ -648,7 +685,11 @@ impl PendingEndpointActivation {
         };
         if let Some(destination) = destination {
             if endpoints.send_to(destination, &resize) != EndpointSendOutcome::Sent {
-                return Err("pending endpoint resize could not be sent".into());
+                return Err(crate::i18n::tr(
+                    "pending endpoint resize could not be sent",
+                    "无法向待切换的端点发送尺寸变更",
+                )
+                .into());
             }
         }
         Ok(())
@@ -676,7 +717,11 @@ impl PendingEndpointActivation {
                 &crate::protocol::ClientMessage::ClientShellFocus { focused },
             ) != EndpointSendOutcome::Sent
             {
-                return Err("pending endpoint focus baseline could not be sent".into());
+                return Err(crate::i18n::tr(
+                    "pending endpoint focus baseline could not be sent",
+                    "无法向待切换的端点发送初始焦点状态",
+                )
+                .into());
             }
         }
         if let Some((lease, completion)) = restart {
@@ -705,7 +750,11 @@ impl PendingEndpointActivation {
         if let Some(destination) = destination {
             let message = crate::protocol::ClientMessage::ClientShellHostTheme { update };
             if endpoints.send_to(destination, &message) != EndpointSendOutcome::Sent {
-                return Err("pending endpoint host theme could not be sent".into());
+                return Err(crate::i18n::tr(
+                    "pending endpoint host theme could not be sent",
+                    "无法向待切换的端点发送宿主主题",
+                )
+                .into());
             }
         }
         if let Some((lease, completion)) = restart {
@@ -750,9 +799,13 @@ impl PendingEndpointActivation {
                 ActivationPhase::RestoringSource { .. } => ActivationRollback::Pending,
                 _ => match self.start_source_restore(endpoints, self.resize.clone()) {
                     Ok(()) => ActivationRollback::Pending,
-                    Err(restore_error) => ActivationRollback::Unavailable(format!(
-                        "{error}; source endpoint could not be restored safely: {restore_error}"
-                    )),
+                    Err(restore_error) => {
+                        ActivationRollback::Unavailable(if crate::i18n::is_zh() {
+                            format!("{error}；无法安全地恢复原端点：{restore_error}")
+                        } else {
+                            format!("{error}; source endpoint could not be restored safely: {restore_error}")
+                        })
+                    }
                 },
             };
         }
@@ -783,9 +836,13 @@ impl PendingEndpointActivation {
             ActivationPhase::ActivatingTarget { .. } => {
                 match self.start_target_release(endpoints) {
                     Ok(()) => ActivationRollback::Pending,
-                    Err(release_error) => ActivationRollback::Unavailable(format!(
-                        "{error}; target endpoint could not be released safely: {release_error}"
-                    )),
+                    Err(release_error) => {
+                        ActivationRollback::Unavailable(if crate::i18n::is_zh() {
+                            format!("{error}；无法安全地释放目标端点：{release_error}")
+                        } else {
+                            format!("{error}; target endpoint could not be released safely: {release_error}")
+                        })
+                    }
                 }
             }
             ActivationPhase::ReleasingTargetForRollback { .. } => ActivationRollback::Pending,
@@ -795,9 +852,13 @@ impl PendingEndpointActivation {
                 if lease.endpoint_id == self.target.endpoint_id {
                     match self.start_target_release(endpoints) {
                         Ok(()) => ActivationRollback::Pending,
-                        Err(release_error) => ActivationRollback::Unavailable(format!(
-                            "{error}; target endpoint could not be released safely: {release_error}"
-                        )),
+                        Err(release_error) => {
+                            ActivationRollback::Unavailable(if crate::i18n::is_zh() {
+                                format!("{error}；无法安全地释放目标端点：{release_error}")
+                            } else {
+                                format!("{error}; target endpoint could not be released safely: {release_error}")
+                            })
+                        }
                     }
                 } else {
                     ActivationRollback::Unavailable(error)
@@ -820,9 +881,11 @@ impl PendingEndpointActivation {
             // path rather than immediately exposing a stale source projection.
             return match self.start_source_restore(endpoints, self.resize.clone()) {
                 Ok(()) => ActivationRollback::Pending,
-                Err(restore_error) => ActivationRollback::Unavailable(format!(
-                    "{error}; source endpoint could not resume: {restore_error}"
-                )),
+                Err(restore_error) => ActivationRollback::Unavailable(if crate::i18n::is_zh() {
+                    format!("{error}；原端点无法恢复：{restore_error}")
+                } else {
+                    format!("{error}; source endpoint could not resume: {restore_error}")
+                }),
             };
         }
         let result = match self.phase {
@@ -830,7 +893,11 @@ impl PendingEndpointActivation {
                 if self.source_available {
                     self.start_source_restore(endpoints, self.resize.clone())
                 } else {
-                    Err("the previous endpoint is no longer connected".into())
+                    Err(crate::i18n::tr(
+                        "the previous endpoint is no longer connected",
+                        "原端点已断开连接",
+                    )
+                    .into())
                 }
             }
             ActivationPhase::ActivatingTarget { .. } => self.start_target_release(endpoints),
@@ -841,37 +908,48 @@ impl PendingEndpointActivation {
                     &self.target.endpoint_id,
                     std::io::Error::new(
                         std::io::ErrorKind::TimedOut,
-                        "endpoint did not acknowledge surface revocation",
+                        crate::i18n::tr(
+                            "endpoint did not acknowledge surface revocation",
+                            "端点未确认释放显示区域",
+                        ),
                     ),
                 );
                 if !self.source_available {
-                    return ActivationRollback::Unavailable(format!(
-                        "{error}; the target connection was closed because no presentation owner could be proven"
-                    ));
+                    return ActivationRollback::Unavailable(if crate::i18n::is_zh() {
+                        format!("{error}；无法确认哪个端点控制显示区域，已关闭目标连接")
+                    } else {
+                        format!("{error}; the target connection was closed because no presentation owner could be proven")
+                    });
                 }
                 self.start_source_restore(endpoints, self.resize.clone())
             }
             ActivationPhase::RestoringSource { .. } => {
-                return ActivationRollback::Unavailable(format!(
-                    "{error}; source endpoint could not be restored"
-                ));
+                return ActivationRollback::Unavailable(if crate::i18n::is_zh() {
+                    format!("{error}；无法恢复原端点")
+                } else {
+                    format!("{error}; source endpoint could not be restored")
+                });
             }
             ActivationPhase::SynchronizingPresentation { ref lease, .. }
             | ActivationPhase::AwaitingPresentationEffects { ref lease, .. } => {
                 if lease.endpoint_id == self.target.endpoint_id {
                     self.start_target_release(endpoints)
                 } else {
-                    return ActivationRollback::Unavailable(format!(
-                        "{error}; source endpoint presentation could not be synchronized"
-                    ));
+                    return ActivationRollback::Unavailable(if crate::i18n::is_zh() {
+                        format!("{error}；无法同步原端点的显示状态")
+                    } else {
+                        format!("{error}; source endpoint presentation could not be synchronized")
+                    });
                 }
             }
         };
         match result {
             Ok(()) => ActivationRollback::Pending,
-            Err(rollback_error) => ActivationRollback::Unavailable(format!(
-                "{error}; source endpoint could not be restored safely: {rollback_error}"
-            )),
+            Err(rollback_error) => ActivationRollback::Unavailable(if crate::i18n::is_zh() {
+                format!("{error}；无法安全地恢复原端点：{rollback_error}")
+            } else {
+                format!("{error}; source endpoint could not be restored safely: {rollback_error}")
+            }),
         }
     }
 
@@ -901,9 +979,11 @@ impl PendingEndpointActivation {
                 || !shell.endpoint_projection_available(&lease.endpoint_id)
                 || !shell.activate_endpoint_projection(&lease.endpoint_id)
             {
-                return Err(
-                    "endpoint became unavailable during presentation synchronization".into(),
-                );
+                return Err(crate::i18n::tr(
+                    "endpoint became unavailable during presentation synchronization",
+                    "同步显示状态时端点已不可用",
+                )
+                .into());
             }
             shell.set_pane_surface(surface);
             self.start_presentation_effects_fence(endpoints, lease, completion)?;
@@ -938,10 +1018,10 @@ impl PendingEndpointActivation {
                 ..
             } => {
                 let completion = ActivationCompletion::RestoredSource {
-                    error: self
-                        .rollback_error
-                        .clone()
-                        .unwrap_or_else(|| "endpoint handoff was rolled back".into()),
+                    error: self.rollback_error.clone().unwrap_or_else(|| {
+                        crate::i18n::tr("endpoint handoff was rolled back", "已撤销本次端点切换")
+                            .into()
+                    }),
                     successor: self.successor.clone(),
                 };
                 (
@@ -951,7 +1031,13 @@ impl PendingEndpointActivation {
                     completion,
                 )
             }
-            _ => return Err("endpoint activation completed in an invalid phase".into()),
+            _ => {
+                return Err(crate::i18n::tr(
+                    "endpoint activation completed in an invalid phase",
+                    "端点在无效阶段完成了激活",
+                )
+                .into())
+            }
         };
         let surface = coherent_completion_surface(
             shell,
@@ -965,7 +1051,11 @@ impl PendingEndpointActivation {
         if !shell.endpoint_projection_available(&lease.endpoint_id)
             || !endpoints.set_active(&lease.endpoint_id)
         {
-            return Err("endpoint became unavailable during activation".into());
+            return Err(crate::i18n::tr(
+                "endpoint became unavailable during activation",
+                "激活过程中端点已不可用",
+            )
+            .into());
         }
         let activated = shell.activate_endpoint_projection(&lease.endpoint_id);
         debug_assert!(activated, "preflighted endpoint projection must activate");
@@ -1027,7 +1117,11 @@ impl PendingEndpointActivation {
         };
         self.deadline = Instant::now() + ACTIVATION_TIMEOUT;
         if endpoints.send_to(&lease.endpoint_id, &request) != EndpointSendOutcome::Sent {
-            return Err("endpoint presentation synchronization could not be sent".into());
+            return Err(crate::i18n::tr(
+                "endpoint presentation synchronization could not be sent",
+                "无法发送端点显示状态同步请求",
+            )
+            .into());
         }
         Ok(())
     }
@@ -1051,7 +1145,11 @@ impl PendingEndpointActivation {
             data: token,
         };
         if endpoints.send_to(&lease.endpoint_id, &message) != EndpointSendOutcome::Sent {
-            return Err("endpoint presentation effects fence could not be sent".into());
+            return Err(crate::i18n::tr(
+                "endpoint presentation effects fence could not be sent",
+                "无法发送端点显示效果同步标记",
+            )
+            .into());
         }
         Ok(())
     }
@@ -1064,7 +1162,11 @@ impl PendingEndpointActivation {
         self.phase = ActivationPhase::ReleasingTargetForRollback { request_id };
         self.deadline = Instant::now() + ACTIVATION_TIMEOUT;
         if endpoints.send_to(&self.target.endpoint_id, &request) != EndpointSendOutcome::Sent {
-            return Err("target endpoint release could not be sent".into());
+            return Err(crate::i18n::tr(
+                "target endpoint release could not be sent",
+                "无法向目标端点发送释放请求",
+            )
+            .into());
         }
         Ok(())
     }
@@ -1132,7 +1234,11 @@ impl PendingEndpointActivation {
         let request = focus_request(&self.target.boot_id, request_id, &desired)
             .map_err(|error| error.to_string())?;
         if endpoints.send_to(&self.target.endpoint_id, &request) != EndpointSendOutcome::Sent {
-            return Err("endpoint focus could not be sent".into());
+            return Err(crate::i18n::tr(
+                "endpoint focus could not be sent",
+                "无法发送端点焦点请求",
+            )
+            .into());
         }
         Ok(())
     }

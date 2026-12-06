@@ -1941,6 +1941,13 @@ pub(crate) fn update_install_command() -> &'static str {
 }
 
 pub(crate) fn update_install_instruction(install_command: &str) -> String {
+    if crate::i18n::is_zh() {
+        return if install_command == NIX_UPDATE_COMMAND {
+            "先分离会话，通过 Nix 更新，再次运行 Herdr 重新连接。".to_owned()
+        } else {
+            format!("先分离会话，运行 `{install_command}`，再启动 Herdr 重新连接。")
+        };
+    }
     match install_command {
         HERDR_UPDATE_COMMAND => {
             "detach, run `herdr update`, then run Herdr again to reconnect".to_string()
@@ -2181,6 +2188,13 @@ fn preserve_preview_channel_for_install(
 
 /// Manual self-update command (`herdr update`).
 pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
+    if crate::build_info::IS_ACP_FORK {
+        return Err(if crate::i18n::is_zh() {
+            "self-update is disabled：请从 Herdr ACP 的 GitHub Releases 获取新版本。".into()
+        } else {
+            "self-update is disabled for Herdr ACP; use this fork's GitHub Releases instead".into()
+        });
+    }
     let channel = UpdateChannel::configured();
 
     if is_homebrew_managed_install() {
@@ -2444,6 +2458,10 @@ pub fn auto_update(events: tokio::sync::mpsc::Sender<crate::events::AppEvent>) {
                 install_command: update_install_command().to_string(),
             });
         }
+        return;
+    }
+
+    if crate::build_info::IS_ACP_FORK {
         return;
     }
 

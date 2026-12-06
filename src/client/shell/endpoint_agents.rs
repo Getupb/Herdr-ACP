@@ -1,5 +1,6 @@
 use super::render::put_text;
 use super::*;
+use crate::i18n::tr;
 
 pub(super) fn render_collapsed(
     buffer: &mut Buffer,
@@ -7,10 +8,15 @@ pub(super) fn render_collapsed(
     endpoints: &[ClientShellEndpoint],
     active_endpoint_id: &ClientEndpointId,
     config: &ClientShellConfig,
+    agent_scroll: &mut usize,
     hits: &mut ShellHitMap,
 ) {
     let rows = agent_rows(endpoints, active_endpoint_id, config);
-    for (index, row) in rows.into_iter().take(area.height as usize).enumerate() {
+    hits.agent_body = area;
+    let height = usize::from(area.height);
+    hits.agent_max_scroll = rows.len().saturating_sub(height);
+    *agent_scroll = (*agent_scroll).min(hits.agent_max_scroll);
+    for (index, row) in rows.into_iter().skip(*agent_scroll).take(height).enumerate() {
         let rect = Rect::new(area.x, area.y + index as u16, area.width, 1);
         if row.agent.focused {
             buffer.set_style(rect, Style::default().bg(config.palette.active_row_bg));
@@ -66,7 +72,7 @@ pub(super) fn render_expanded(
         buffer,
         area,
         &rows,
-        agent_view_label.map(|_| " no matching agents"),
+        agent_view_label.map(|_| tr(" no matching agents", " 无匹配的智能体")),
         config,
         agent_scroll,
         hits,
@@ -138,6 +144,9 @@ fn agent_rows(
         .iter()
         .filter_map(|endpoint| {
             endpoint.snapshot.as_deref().map(|snapshot| {
+                let legacy_main = snapshot.focused_workspace_id.as_deref().and_then(|workspace| {
+                    legacy_main_tab_id(snapshot, workspace, endpoint.endpoint_id.is_local() && super::actions::acp_native_tabs_mode())
+                });
                 snapshot
                     .agents
                     .iter()
@@ -147,6 +156,7 @@ fn agent_rows(
                             &agent.pane_id,
                             config,
                             Some(&endpoint.label),
+                            legacy_main,
                         )
                     })
                     .map(|agent| ((endpoint.endpoint_id.clone(), agent.pane_id.clone()), agent))

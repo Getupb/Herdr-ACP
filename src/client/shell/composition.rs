@@ -19,6 +19,72 @@ fn restore_mode_bar(
     }
 }
 
+
+#[cfg(test)]
+mod preset_pane_tests {
+    use super::*;
+    use ratatui::style::Color;
+
+    #[test]
+    fn preset_colors_only_default_cells_inside_a_pane() {
+        let area=Rect::new(0,0,6,4);
+        let mut b=Buffer::empty(area);
+        b[(3,1)].set_bg(Color::Blue);
+        b[(4,1)].set_fg(Color::Green);
+        let mut frame=FrameData::from_ratatui_buffer(&b,None);
+        let palette=Palette::from_name("terminal-light").unwrap();
+        tint_default_pane_cells(&mut frame, Rect::new(2,1,3,2),&palette);
+        let b=frame.to_ratatui_buffer().unwrap();
+        assert_eq!((b[(2,1)].fg,b[(2,1)].bg),(palette.text,palette.panel_bg));
+        assert_eq!(b[(3,1)].bg,Color::Blue);
+        assert_eq!(b[(4,1)].fg,Color::Green);
+        assert_eq!(b[(1,1)].bg,Color::Reset);
+        for (name, expected) in [
+            ("terminal-blue", Color::Rgb(1, 36, 86)),
+            ("terminal-light", Color::Rgb(255, 255, 255)),
+            ("terminal-dark", Color::Rgb(12, 12, 12)),
+        ] {
+            let mut frame = FrameData::from_ratatui_buffer(&Buffer::empty(area), None);
+            let palette = Palette::from_name(name).unwrap();
+            tint_default_pane_cells(&mut frame, area, &palette);
+            let buf = frame.to_ratatui_buffer().unwrap();
+            assert_eq!(buf[(2, 1)].bg, expected, "{name}");
+            assert_eq!(buf[(2, 1)].fg, palette.text, "{name}");
+        }
+        let mut frame=FrameData::from_ratatui_buffer(&Buffer::empty(area),None);
+        tint_default_pane_cells(&mut frame,area,&Palette { panel_bg: Color::Reset, ..Palette::terminal_dark() });
+        assert_eq!(frame.to_ratatui_buffer().unwrap()[(2,1)].bg,Color::Reset);
+    }
+}
+
+pub(super) fn preset_pane_colors(palette: &Palette) -> Option<(u32, u32)> {
+    (palette.panel_bg != ratatui::style::Color::Reset).then(|| (
+        crate::protocol::color_to_u32(palette.text),
+        crate::protocol::color_to_u32(palette.panel_bg),
+    ))
+}
+
+pub(super) fn tint_default_cells(cells: &mut [crate::protocol::CellData], (foreground, background): (u32, u32)) {
+    let reset = crate::protocol::color_to_u32(ratatui::style::Color::Reset);
+    for cell in cells {
+        if cell.bg == reset {
+            cell.bg = background;
+            if cell.fg == reset {
+                cell.fg = foreground;
+            }
+        }
+    }
+}
+
+fn tint_default_pane_cells(frame: &mut FrameData, area: Rect, palette: &Palette) {
+    let Some(colors) = preset_pane_colors(palette) else { return; };
+    for y in area.y..area.bottom() {
+        let base = usize::from(y) * usize::from(frame.width);
+        let row = &mut frame.cells[base + usize::from(area.x)..base + usize::from(area.right())];
+        tint_default_cells(row, colors);
+    }
+}
+
 impl ClientShellState {
     fn compose_unavailable(&mut self, cols: u16, rows: u16) -> FrameData {
         let layout = self.layout(cols, rows);
@@ -97,6 +163,15 @@ impl ClientShellState {
                 &mut self.hits,
             );
         }
+        let right = layout.pane_surface.right();
+        if local_snapshot.is_some() && right < cols && layout.mobile_header.is_empty() {
+            let area = Rect::new(right, 0, cols - right, rows);
+            let pane = local_snapshot.and_then(|snapshot| snapshot.focused_pane_id.as_deref());
+            self.outputs.render(&mut buffer, area, pane, &self.config.palette, &mut self.hits);
+        }
+        if super::actions::acp_native_tabs_mode() {
+            render::paint_pane_gutters(&mut buffer, &layout, &self.config.palette);
+        }
         if !self.config.mouse_capture {
             self.hits = ShellHitMap::default();
         }
@@ -106,8 +181,9 @@ impl ClientShellState {
                 .unwrap_or(ClientEndpointStatus::Connecting);
             let (_, label, _) = endpoint_status_presentation(status, &self.config.palette);
             format!(
-                "{}: {label}. Select a connected machine.",
-                self.active_endpoint_label()
+                "{}: {label}{}",
+                self.active_endpoint_label(),
+                crate::i18n::tr(". Select a connected machine.", "。请选择已连接的机器。")
             )
         });
         let message_area = if layout.sidebar.width > 0 {
@@ -235,6 +311,15 @@ impl ClientShellState {
                 workspace_drop_indicator_row,
             },
         );
+        let right = layout.pane_surface.right();
+        if right < cols && layout.mobile_header.is_empty() {
+            let area = Rect::new(right, 0, cols - right, rows);
+            let current = snapshot.focused_pane_id.as_deref().filter(|_| self.active_endpoint_id.is_local());
+            self.outputs.render(&mut buffer, area, current, &self.config.palette, &mut self.hits);
+        }
+        if super::actions::acp_native_tabs_mode() {
+            render::paint_pane_gutters(&mut buffer, &layout, &self.config.palette);
+        }
         self.hits.panes = surface
             .panes
             .iter()
@@ -344,6 +429,9 @@ impl ClientShellState {
             frame.cells[start..start + usize::from(bar.width)].to_vec()
         });
         blit_pane_surface(&mut frame, &surface.frame, layout.pane_surface);
+        self.config.appearance.paint_pane(&mut frame, layout.pane_surface, &self.config.palette);
+        if self.config.appearance.wallpaper.is_none() { tint_default_pane_cells(&mut frame, layout.pane_surface, &self.config.palette); }
+        self.hits.acp_prompt = self.acp_prompt_hit(&frame, (0, 0));
         restore_mode_bar(&mut frame, mode_bar, mode_bar_cells.as_deref());
         let mut occlusion = crate::kitty_graphics::surface::Occlusion::default();
         let has_selection = self
@@ -580,6 +668,8 @@ impl ClientShellState {
                 ratatui::widgets::Widget::render(block, geometry.outer, &mut composed);
                 frame.replace_from_ratatui_buffer_preserving_effects(&composed, None);
                 blit_pane_surface(&mut frame, &popup.frame, geometry.inner);
+                self.config.appearance.paint_pane(&mut frame, geometry.inner, &self.config.palette);
+                if self.config.appearance.wallpaper.is_none() { tint_default_pane_cells(&mut frame, geometry.inner, &self.config.palette); }
                 self.hits.popup = Some(PaneHit {
                     rect: geometry.outer,
                     inner_rect: geometry.inner,
@@ -649,6 +739,8 @@ impl ClientShellState {
                     render::render_context_menu(&mut composed, menu, &self.config.palette)?;
                 occlusion.cover(rendered.area);
                 self.hits.context_menu_rows = rendered.menu_rows;
+                #[cfg(windows)]
+                { self.hits.chrome_popup = Some(rendered.area); }
                 None
             } else if let ClientShellOverlay::GlobalMenu(menu) = overlay {
                 let rendered = render::render_global_menu(
@@ -660,6 +752,8 @@ impl ClientShellState {
                 )?;
                 occlusion.cover(rendered.area);
                 self.hits.global_menu_rows = rendered.menu_rows;
+                #[cfg(windows)]
+                { self.hits.chrome_popup = Some(rendered.area); }
                 None
             } else {
                 let rendered = render::render_client_overlay(
@@ -687,8 +781,19 @@ impl ClientShellState {
                 self.hits.help_scroll_metrics = rendered.help_scroll_metrics;
                 self.hits.help_max_scroll = rendered.help_max_scroll;
                 self.hits.settings_popup = rendered.settings_popup;
+                #[cfg(windows)]
+                if matches!(overlay, ClientShellOverlay::Settings(_) | ClientShellOverlay::Help(_)) {
+                    self.hits.chrome_popup = Some(rendered.area);
+                }
                 self.hits.settings_tabs = rendered.settings_tabs;
                 self.hits.settings_choices = rendered.settings_choices;
+                self.hits.appearance_actions = rendered.appearance_actions;
+                self.hits.acp_tab_rows = rendered.acp_tab_rows;
+                if matches!(self.overlay, Some(ClientShellOverlay::AcpTabControls(_))) {
+                    self.hits.acp_controls_area = rendered.area;
+                    self.hits.acp_control_rows = rendered.acp_control_rows;
+                }
+                self.hits.acp_actions = rendered.acp_actions;
                 self.hits.product_announcement_scrollbar = rendered.product_announcement_scrollbar;
                 self.hits.product_announcement_scroll_metrics =
                     rendered.product_announcement_scroll_metrics;
@@ -721,6 +826,11 @@ impl ClientShellState {
             self.hits.popup = None;
         }
         let graphics = self.compose_graphics(layout, &occlusion);
+        if self.hits.popup.is_none() {
+            if let Some((badge, _)) = self.hits.acp_prompt.as_ref() {
+                super::acp_tab_controls::style_model_badge(&mut frame, *badge, &self.config.palette);
+            }
+        }
         Some(crate::client::frame_output::ComposedFrame { frame, graphics })
     }
 }

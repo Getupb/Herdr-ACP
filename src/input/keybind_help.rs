@@ -1,5 +1,7 @@
 use std::borrow::Cow;
 
+use crate::i18n::tr;
+
 use crossterm::event::{KeyCode, KeyModifiers};
 
 use crate::{
@@ -39,12 +41,14 @@ fn entry(key: impl Into<String>, label: &'static str) -> KeybindHelpEntry {
 }
 
 fn binding_label(bindings: &ActionKeybinds) -> String {
-    bindings.label().unwrap_or_else(|| "unset".to_owned())
+    bindings
+        .label()
+        .unwrap_or_else(|| tr("unset", "未设置").to_owned())
 }
 
 fn indexed_label(bindings: &[IndexedKeybind]) -> String {
     if bindings.is_empty() {
-        return "unset".to_owned();
+        return tr("unset", "未设置").to_owned();
     }
     let mut parts = Vec::new();
     let mut index = 0;
@@ -78,30 +82,36 @@ pub(crate) fn keybind_help_groups(
 ) -> Vec<KeybindHelpGroup> {
     let mut groups = vec![
         (
-            "global",
+            tr("global", "全局"),
             vec![
-                entry(crate::config::format_prefix_combos(prefixes), "prefix mode"),
-                entry(binding_label(&keybinds.help), "keybinds"),
-                entry(binding_label(&keybinds.settings), "settings"),
-                entry(binding_label(&keybinds.detach), "detach"),
-                entry(binding_label(&keybinds.reload_config), "reload config"),
+                entry(
+                    crate::config::format_prefix_combos(prefixes),
+                    tr("prefix mode", "前缀模式"),
+                ),
+                entry(binding_label(&keybinds.help), tr("keybinds", "快捷键")),
+                entry(binding_label(&keybinds.settings), tr("settings", "设置")),
+                entry(binding_label(&keybinds.detach), tr("detach", "分离会话")),
+                entry(
+                    binding_label(&keybinds.reload_config),
+                    tr("reload config", "重新加载配置"),
+                ),
                 entry(
                     binding_label(&keybinds.open_notification_target),
-                    "open notification target",
+                    tr("open notification target", "打开通知对应的窗格"),
                 ),
             ],
         ),
         (
-            "navigation",
+            tr("navigation", "导航"),
             vec![
-                entry("esc", "back"),
+                entry("esc", tr("back", "返回")),
                 entry(
                     format!(
                         "{} / {}",
                         binding_label(&keybinds.navigate.workspace_up),
                         binding_label(&keybinds.navigate.workspace_down)
                     ),
-                    "workspace list",
+                    tr("workspace list", "工作区列表"),
                 ),
                 entry(
                     format!(
@@ -111,104 +121,197 @@ pub(crate) fn keybind_help_groups(
                         binding_label(&keybinds.navigate.pane_up),
                         binding_label(&keybinds.navigate.pane_right)
                     ),
-                    "move focus",
+                    tr("move focus", "移动焦点"),
                 ),
-                entry("tab / shift+tab", "cycle pane"),
-                entry("enter", "open workspace"),
-                entry("1..9", "switch workspace"),
+                entry("tab / shift+tab", tr("cycle pane", "循环切换窗格")),
+                entry("enter", tr("open workspace", "打开工作区")),
+                entry("1..9", tr("switch workspace", "切换工作区")),
             ],
         ),
         (
-            "workspaces / tabs",
+            tr("workspaces / tabs", "工作区 / 标签页"),
             vec![
                 entry(
                     binding_label(&keybinds.workspace_picker),
-                    "workspace navigation",
+                    tr("workspace navigation", "工作区导航"),
                 ),
-                entry(binding_label(&keybinds.goto), "session navigator"),
-                entry(binding_label(&keybinds.new_workspace), "new workspace"),
-                entry(binding_label(&keybinds.new_worktree), "new worktree"),
-                entry(binding_label(&keybinds.open_worktree), "open worktree"),
+                entry(
+                    binding_label(&keybinds.goto),
+                    tr("session navigator", "会话导航"),
+                ),
+                entry(
+                    binding_label(&keybinds.new_workspace),
+                    tr("new workspace", "新建工作区"),
+                ),
+                entry(
+                    binding_label(&keybinds.new_worktree),
+                    tr("new worktree", "新建工作树"),
+                ),
+                entry(
+                    binding_label(&keybinds.open_worktree),
+                    tr("open worktree", "打开工作树"),
+                ),
                 entry(
                     binding_label(&keybinds.remove_worktree),
-                    "delete worktree checkout",
+                    tr("delete worktree checkout", "删除工作树检出目录"),
                 ),
                 entry(
                     binding_label(&keybinds.rename_workspace),
-                    "rename workspace",
+                    tr("rename workspace", "重命名工作区"),
                 ),
-                entry(binding_label(&keybinds.close_workspace), "close workspace"),
+                entry(
+                    binding_label(&keybinds.close_workspace),
+                    tr("close workspace", "关闭工作区"),
+                ),
                 entry(
                     binding_label(&keybinds.previous_workspace),
-                    "previous workspace",
+                    tr("previous workspace", "上一个工作区"),
                 ),
-                entry(binding_label(&keybinds.next_workspace), "next workspace"),
+                entry(
+                    binding_label(&keybinds.next_workspace),
+                    tr("next workspace", "下一个工作区"),
+                ),
                 entry(
                     indexed_label(&keybinds.switch_workspace),
-                    "switch workspace 1-9",
+                    tr("switch workspace 1-9", "切换到工作区 1–9"),
                 ),
-                entry(binding_label(&keybinds.previous_agent), "previous agent"),
-                entry(binding_label(&keybinds.next_agent), "next agent"),
-                entry(indexed_label(&keybinds.focus_agent), "focus agent 1-9"),
-                entry(binding_label(&keybinds.new_tab), "new tab"),
-                entry(binding_label(&keybinds.rename_tab), "rename tab"),
-                entry(binding_label(&keybinds.previous_tab), "previous tab"),
-                entry(binding_label(&keybinds.next_tab), "next tab"),
-                entry(binding_label(&keybinds.move_tab_previous), "move tab left"),
-                entry(binding_label(&keybinds.move_tab_next), "move tab right"),
-                entry(indexed_label(&keybinds.switch_tab), "switch tab 1-9"),
-                entry(binding_label(&keybinds.close_tab), "close tab"),
+                entry(
+                    binding_label(&keybinds.previous_agent),
+                    tr("previous agent", "上一个 Agent"),
+                ),
+                entry(
+                    binding_label(&keybinds.next_agent),
+                    tr("next agent", "下一个 Agent"),
+                ),
+                entry(
+                    indexed_label(&keybinds.focus_agent),
+                    tr("focus agent 1-9", "聚焦 Agent 1–9"),
+                ),
+                entry(
+                    binding_label(&keybinds.new_tab),
+                    tr("new tab", "新建标签页"),
+                ),
+                entry(
+                    binding_label(&keybinds.rename_tab),
+                    tr("rename tab", "重命名标签页"),
+                ),
+                entry(
+                    binding_label(&keybinds.previous_tab),
+                    tr("previous tab", "上一个标签页"),
+                ),
+                entry(
+                    binding_label(&keybinds.next_tab),
+                    tr("next tab", "下一个标签页"),
+                ),
+                entry(
+                    binding_label(&keybinds.move_tab_previous),
+                    tr("move tab left", "向左移动标签页"),
+                ),
+                entry(
+                    binding_label(&keybinds.move_tab_next),
+                    tr("move tab right", "向右移动标签页"),
+                ),
+                entry(
+                    indexed_label(&keybinds.switch_tab),
+                    tr("switch tab 1-9", "切换到标签页 1–9"),
+                ),
+                entry(
+                    binding_label(&keybinds.close_tab),
+                    tr("close tab", "关闭标签页"),
+                ),
             ],
         ),
         (
-            "panes",
+            tr("panes", "窗格"),
             vec![
-                entry(binding_label(&keybinds.split_vertical), "split vertical"),
+                entry(
+                    binding_label(&keybinds.split_vertical),
+                    tr("split vertical", "垂直分割"),
+                ),
                 entry(
                     binding_label(&keybinds.split_horizontal),
-                    "split horizontal",
+                    tr("split horizontal", "水平分割"),
                 ),
-                entry(binding_label(&keybinds.close_pane), "close pane"),
-                entry(binding_label(&keybinds.rename_pane), "rename pane"),
-                entry(binding_label(&keybinds.edit_scrollback), "edit scrollback"),
-                entry(binding_label(&keybinds.clear_pane), "clear pane"),
-                entry(binding_label(&keybinds.copy_mode), "copy mode"),
-                entry(binding_label(&keybinds.zoom), "zoom pane"),
-                entry(binding_label(&keybinds.resize_mode), "resize mode"),
+                entry(
+                    binding_label(&keybinds.close_pane),
+                    tr("close pane", "关闭窗格"),
+                ),
+                entry(
+                    binding_label(&keybinds.rename_pane),
+                    tr("rename pane", "重命名窗格"),
+                ),
+                entry(
+                    binding_label(&keybinds.edit_scrollback),
+                    tr("edit scrollback", "编辑终端历史"),
+                ),
+                entry(
+                    binding_label(&keybinds.clear_pane),
+                    tr("clear pane", "清空窗格"),
+                ),
+                entry(
+                    binding_label(&keybinds.copy_mode),
+                    tr("copy mode", "复制模式"),
+                ),
+                entry(binding_label(&keybinds.zoom), tr("zoom pane", "最大化窗格")),
+                entry(
+                    binding_label(&keybinds.resize_mode),
+                    tr("resize mode", "调整大小模式"),
+                ),
                 entry(
                     binding_label(&keybinds.resize_pane_left),
-                    "resize pane left",
+                    tr("resize pane left", "向左调整窗格"),
                 ),
                 entry(
                     binding_label(&keybinds.resize_pane_down),
-                    "resize pane down",
+                    tr("resize pane down", "向下调整窗格"),
                 ),
-                entry(binding_label(&keybinds.resize_pane_up), "resize pane up"),
+                entry(
+                    binding_label(&keybinds.resize_pane_up),
+                    tr("resize pane up", "向上调整窗格"),
+                ),
                 entry(
                     binding_label(&keybinds.resize_pane_right),
-                    "resize pane right",
+                    tr("resize pane right", "向右调整窗格"),
                 ),
-                entry(binding_label(&keybinds.toggle_sidebar), "toggle sidebar"),
-                entry(binding_label(&keybinds.focus_pane_left), "focus pane left"),
-                entry(binding_label(&keybinds.focus_pane_down), "focus pane down"),
-                entry(binding_label(&keybinds.focus_pane_up), "focus pane up"),
+                entry(
+                    binding_label(&keybinds.toggle_sidebar),
+                    tr("toggle sidebar", "显示或隐藏侧栏"),
+                ),
+                entry(
+                    binding_label(&keybinds.focus_pane_left),
+                    tr("focus pane left", "聚焦左侧窗格"),
+                ),
+                entry(
+                    binding_label(&keybinds.focus_pane_down),
+                    tr("focus pane down", "聚焦下方窗格"),
+                ),
+                entry(
+                    binding_label(&keybinds.focus_pane_up),
+                    tr("focus pane up", "聚焦上方窗格"),
+                ),
                 entry(
                     binding_label(&keybinds.focus_pane_right),
-                    "focus pane right",
+                    tr("focus pane right", "聚焦右侧窗格"),
                 ),
-                entry(binding_label(&keybinds.cycle_pane_next), "cycle pane next"),
+                entry(
+                    binding_label(&keybinds.cycle_pane_next),
+                    tr("cycle pane next", "切换到下一个窗格"),
+                ),
                 entry(
                     binding_label(&keybinds.cycle_pane_previous),
-                    "cycle pane previous",
+                    tr("cycle pane previous", "切换到上一个窗格"),
                 ),
-                entry(binding_label(&keybinds.last_pane), "last pane"),
+                entry(
+                    binding_label(&keybinds.last_pane),
+                    tr("last pane", "切回上次使用的窗格"),
+                ),
             ],
         ),
     ];
 
     if !keybinds.custom_commands.is_empty() {
         groups.push((
-            "custom",
+            tr("custom", "自定义"),
             keybinds
                 .custom_commands
                 .iter()
@@ -219,7 +322,7 @@ pub(crate) fn keybind_help_groups(
                             .description
                             .clone()
                             .map(Cow::Owned)
-                            .unwrap_or(Cow::Borrowed("custom command")),
+                            .unwrap_or(Cow::Borrowed(tr("custom command", "自定义命令"))),
                     )
                 })
                 .collect(),

@@ -20,11 +20,29 @@ const KNOWN_TOP_LEVEL_CONFIG_KEYS: &[&str] = &[
 ];
 
 pub fn app_dir_name() -> &'static str {
-    if cfg!(debug_assertions) {
+    app_dir_name_for(
+        cfg!(debug_assertions),
+        std::env::var_os("HERDR_ACP_USE_STABLE_PROFILE").as_deref(),
+    )
+}
+
+fn app_dir_name_for(debug_build: bool, stable_profile: Option<&std::ffi::OsStr>) -> &'static str {
+    if debug_build && stable_profile != Some(std::ffi::OsStr::new("1")) {
         "herdr-dev"
     } else {
         "herdr"
     }
+}
+
+#[cfg(test)]
+#[test]
+fn acp_launcher_can_use_stable_profile_from_a_debug_binary() {
+    use std::ffi::OsStr;
+
+    assert_eq!(app_dir_name_for(true, None), "herdr-dev");
+    assert_eq!(app_dir_name_for(true, Some(OsStr::new("0"))), "herdr-dev");
+    assert_eq!(app_dir_name_for(true, Some(OsStr::new("1"))), "herdr");
+    assert_eq!(app_dir_name_for(false, None), "herdr");
 }
 
 pub fn config_dir() -> PathBuf {
@@ -1098,7 +1116,7 @@ delivery = "system"
         let content = r#"onboarding = false
 
 [theme]
-name = "catppuccin"
+name = "terminal-dark"
 
 [keys]
 prefix = "ctrl+a"
@@ -1119,7 +1137,7 @@ mouse_capture = false
 
         assert!(removed);
         assert!(updated.contains("onboarding = false"));
-        assert!(updated.contains("[theme]\nname = \"catppuccin\""));
+        assert!(updated.contains("[theme]\nname = \"terminal-dark\""));
         assert!(updated.contains("[ui]\nmouse_capture = false"));
         assert!(!updated.contains("[keys]"));
         assert!(!updated.contains("[[keys.command]]"));

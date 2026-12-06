@@ -43,8 +43,8 @@
         {
           "key": "theme.name",
           "type": "string",
-          "default": "\"catppuccin\"",
-          "description": "Built-in theme name."
+          "default": "\"terminal-dark\"",
+          "description": "Built-in theme name: terminal-dark, terminal-light, terminal-blue, strawberry-impression, orange-impression, banana-impression, avocado-impression, blueberry-impression, or grape-impression."
         },
         {
           "key": "theme.auto_switch",

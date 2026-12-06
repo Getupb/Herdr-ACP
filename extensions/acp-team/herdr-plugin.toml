@@ -1,0 +1,25 @@
+id = "local.acp-team"
+name = "ACP Team"
+version = "0.1.0"
+min_herdr_version = "0.0.1"
+description = "Local ACP coordination and native language and adapter settings"
+platforms = ["windows", "linux", "macos"]
+
+[[panes]]
+id = "console"
+title = "ACP Team Console"
+placement = "tab"
+# The native tab can start in an arbitrary workspace, not only in the plugin directory.
+command = ["node", "-e", "const script = require('node:path').join(process.env.HERDR_PLUGIN_ROOT, 'cli.mjs'); process.argv.splice(1, 0, script, '--cwd', process.cwd()); import(require('node:url').pathToFileURL(script).href)"]
+
+[[panes]]
+id = "login"
+title = "CLI sign-in"
+placement = "tab"
+command = ["node", "-e", "const script = require('node:path').join(process.env.HERDR_PLUGIN_ROOT, 'login-pane.mjs'); import(require('node:url').pathToFileURL(script).href)"]
+
+[[actions]]
+id = "open-console"
+title = "Open ACP Team Console"
+contexts = ["workspace"]
+command = ["node", "open.mjs"]

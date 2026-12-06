@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use std::collections::HashMap;
 
 use ratatui::{
@@ -19,20 +20,40 @@ pub(super) struct AgentRow {
 
 pub(super) fn ordered_agent_pane_ids(
     snapshot: &ClientShellSnapshot,
-    sort: crate::config::AgentPanelSortConfig,
+    _legacy_sort: crate::config::AgentPanelSortConfig,
 ) -> Vec<String> {
-    if snapshot.agent_view_label.is_some() {
-        return snapshot
+    if let Some(order) = explicit_view_order(snapshot) {
+        return order;
+    }
+    // The default local view tracks activity, not status priority or workspace.
+    let mut agents = snapshot.agents.iter().collect::<Vec<_>>();
+    agents.sort_by_key(|agent| std::cmp::Reverse(agent.state_change_seq));
+    agents
+        .into_iter()
+        .map(|agent| agent.pane_id.clone())
+        .collect()
+}
+
+fn explicit_view_order(snapshot: &ClientShellSnapshot) -> Option<Vec<String>> {
+    snapshot.agent_view_label.as_ref()?;
+    Some(
+        snapshot
             .agent_order
             .iter()
-            .filter(|pane_id| {
-                snapshot
-                    .agents
-                    .iter()
-                    .any(|agent| agent.pane_id == pane_id.as_str())
-            })
+            .filter(|pane_id| snapshot.agents.iter().any(|agent| agent.pane_id == pane_id.as_str()))
             .cloned()
-            .collect();
+            .collect(),
+    )
+}
+
+// Mixed client/server versions can still require the old per-host ordering in
+// aggregate views. Keep it separate from the default local sidebar.
+pub(super) fn legacy_ordered_agent_pane_ids(
+    snapshot: &ClientShellSnapshot,
+    sort: crate::config::AgentPanelSortConfig,
+) -> Vec<String> {
+    if let Some(order) = explicit_view_order(snapshot) {
+        return order;
     }
     let mut agents = snapshot.agents.iter().collect::<Vec<_>>();
     if sort == crate::config::AgentPanelSortConfig::Priority {
@@ -43,10 +64,7 @@ pub(super) fn ordered_agent_pane_ids(
             )
         });
     }
-    agents
-        .into_iter()
-        .map(|agent| agent.pane_id.clone())
-        .collect()
+    agents.into_iter().map(|agent| agent.pane_id.clone()).collect()
 }
 
 pub(super) fn render_agent_panel(
@@ -75,7 +93,7 @@ pub(super) fn render_agent_panel(
         snapshot
             .agent_view_label
             .as_ref()
-            .map(|_| " no matching agents"),
+            .map(|_| tr(" no matching agents", " 无匹配的智能体")),
         config,
         agent_scroll,
         hits,
@@ -92,7 +110,7 @@ pub(super) fn render_agent_panel_header(
     area: Rect,
     agent_view_label: Option<&str>,
     config: &ClientShellConfig,
-    hits: &mut ShellHitMap,
+    _hits: &mut ShellHitMap,
 ) -> bool {
     if area.height == 0 {
         return false;
@@ -113,41 +131,26 @@ pub(super) fn render_agent_panel_header(
         area.x,
         area.y + 1,
         area.width,
-        " agents",
+        tr(" activity list", " 活动列表"),
         Style::default()
             .fg(config.palette.overlay0)
             .add_modifier(Modifier::BOLD),
     );
-    let sort_label = agent_view_label.unwrap_or(match config.agent_panel_sort {
-        crate::config::AgentPanelSortConfig::Spaces => "grouped",
-        crate::config::AgentPanelSortConfig::Priority => "priority",
-    });
-    let sort_width = display_width(sort_label).min(area.width as usize) as u16;
-    let sort_rect = Rect::new(
-        area.right().saturating_sub(sort_width),
-        area.y + 1,
-        sort_width,
-        1,
-    );
-    hits.agent_sort_toggle = if config.mouse_capture && agent_view_label.is_none() {
-        sort_rect
-    } else {
-        Rect::default()
-    };
-    put_text(
-        buffer,
-        sort_rect.x,
-        sort_rect.y,
-        sort_rect.width,
-        sort_label,
-        Style::default()
-            .fg(if agent_view_label.is_some() {
-                config.palette.accent
-            } else {
-                config.palette.overlay0
-            })
-            .add_modifier(Modifier::BOLD),
-    );
+    if let Some(view_label) = agent_view_label {
+        let heading_width = super::render::display_width(tr(" activity list ", " 活动列表 "));
+        let label_width = super::render::display_width(view_label)
+            .min(area.width.saturating_sub(heading_width));
+        put_text(
+            buffer,
+            area.right().saturating_sub(label_width),
+            area.y + 1,
+            label_width,
+            view_label,
+            Style::default()
+                .fg(config.palette.accent)
+                .add_modifier(Modifier::BOLD),
+        );
+    }
     true
 }
 
@@ -239,9 +242,12 @@ pub(super) fn agent_rows(
     config: &ClientShellConfig,
     machine: Option<&str>,
 ) -> Vec<AgentRow> {
+    let legacy_main = snapshot.focused_workspace_id.as_deref().and_then(|workspace| {
+        legacy_main_tab_id(snapshot, workspace, super::actions::acp_native_tabs_mode())
+    });
     ordered_agent_pane_ids(snapshot, config.agent_panel_sort)
         .into_iter()
-        .filter_map(|pane_id| agent_row(snapshot, &pane_id, config, machine))
+        .filter_map(|pane_id| agent_row(snapshot, &pane_id, config, machine, legacy_main))
         .collect()
 }
 
@@ -250,6 +256,7 @@ pub(super) fn agent_row(
     pane_id: &str,
     config: &ClientShellConfig,
     machine: Option<&str>,
+    legacy_main: Option<&str>,
 ) -> Option<AgentRow> {
     let agent = snapshot
         .agents
@@ -270,8 +277,8 @@ pub(super) fn agent_row(
         .filter(|candidate| candidate.workspace_id == agent.workspace_id)
         .count();
     let tab_label = tab
-        .filter(|tab| tab_count > 1 || tab.custom_label)
-        .map(|tab| tab.label.as_str());
+        .filter(|tab| tab_count > 1 || tab.custom_label || legacy_main == Some(tab.tab_id.as_str()))
+        .map(|tab| client_tab_title(tab, legacy_main));
     let agent_label = agent
         .display_agent
         .as_deref()
@@ -355,6 +362,8 @@ pub(super) fn render_agent_row(
     };
     for (index, tokens) in rows.iter().take(rect.height as usize).enumerate() {
         let indent = if index == 0 { 1 } else { 3 };
+        // Leave a cell before the gutter for terminals that treat ellipses as wide.
+        let text_width = rect.width.saturating_sub(1);
         let mut spans = vec![ratatui::text::Span::raw(" ".repeat(indent))];
         spans.extend(crate::ui::resolved_token_spans(
             tokens,
@@ -364,33 +373,66 @@ pub(super) fn render_agent_row(
             secondary,
             secondary,
             palette,
-            rect.width.saturating_sub(indent as u16) as usize,
+            text_width.saturating_sub(indent as u16) as usize,
         ));
         Paragraph::new(Line::from(spans)).style(row_style).render(
-            Rect::new(rect.x, rect.y + index as u16, rect.width, 1),
+            Rect::new(rect.x, rect.y + index as u16, text_width, 1),
             buffer,
         );
     }
 }
 
 fn put_text(buffer: &mut Buffer, x: u16, y: u16, width: u16, text: &str, style: Style) {
-    for (offset, character) in text.chars().take(width as usize).enumerate() {
-        if let Some(cell) = buffer.cell_mut((x + offset as u16, y)) {
-            cell.set_char(character).set_style(style);
-        }
-    }
+    super::render::put_text(buffer, x, y, width, text, style);
 }
 
+#[cfg(test)]
 fn display_width(text: &str) -> usize {
     unicode_width::UnicodeWidthStr::width(text)
 }
 
-fn sidebar_status_text(status: crate::api::schema::AgentStatus) -> &'static str {
+pub(super) fn sidebar_status_text(status: crate::api::schema::AgentStatus) -> &'static str {
     use crate::api::schema::AgentStatus;
     match status {
-        AgentStatus::Blocked => "blocked",
-        AgentStatus::Done => "done",
-        AgentStatus::Working => "working",
-        AgentStatus::Idle | AgentStatus::Unknown => "idle",
+        AgentStatus::Blocked => tr("blocked", "待处理"),
+        AgentStatus::Done => tr("done", "已完成"),
+        AgentStatus::Working => tr("working", "工作中"),
+        AgentStatus::Idle | AgentStatus::Unknown => tr("idle", "空闲"),
+    }
+}
+
+#[cfg(test)]
+mod locale_tests {
+    use super::*;
+
+    #[test]
+    fn agent_header_is_localized_without_legacy_sort_controls() {
+        let original = crate::i18n::language();
+        let mut config = ClientShellConfig::from_config(&Config::default());
+        config.mouse_capture = true;
+        let area = Rect::new(0, 0, 32, 4);
+        let mut hits = ShellHitMap::default();
+        let mut buffer = Buffer::empty(area);
+        for (lang, heading) in [("zh-CN", " 活动列表"), ("en", " activity list")]
+        {
+            crate::i18n::set_language(lang);
+            config.agent_panel_sort = crate::config::AgentPanelSortConfig::Spaces;
+            assert!(render_agent_panel_header(
+                &mut buffer,
+                area,
+                None,
+                &config,
+                &mut hits
+            ));
+            assert!(hits.agent_sort_toggle.is_empty());
+            assert_eq!(buffer[(area.right() - 1, 1)].symbol(), " ");
+            let mut x = 0u16;
+            for ch in heading.chars() {
+                let cell = ch.to_string();
+                assert_eq!(buffer[(x, 1)].symbol(), cell.as_str());
+                x += display_width(&cell) as u16;
+            }
+        }
+        crate::i18n::set_language(original);
     }
 }

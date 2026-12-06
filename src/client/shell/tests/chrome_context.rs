@@ -404,7 +404,7 @@ fn global_menu_opens_from_sidebar_and_routes_client_actions() {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(text.contains("settings"));
+    assert!(text.contains("menu"));
     assert!(text.contains("keybinds"));
     assert!(text.contains("reload config"));
     assert!(text.contains("detach"));
@@ -526,4 +526,67 @@ fn close_confirmation_error_becomes_client_owned_overlay_and_stable_workspace_cl
         crate::api::schema::Method::WorkspaceClose(params)
             if params.workspace_id == "ws_1" && !params.close_group
     ));
+}
+
+
+#[test]
+fn left_sidebar_wheel_scrolls_each_region_without_stealing_terminal_focus() {
+    let mut projected = snapshot();
+    let template = projected.workspaces[0].clone();
+    projected.workspaces = (1..=18).map(|number| ClientShellWorkspace {
+        workspace_id: format!("ws_{number}"),
+        number,
+        label: format!("space-{number}"),
+        focused: number == 1,
+        ..template.clone()
+    }).collect();
+    projected.agents = (1..=18).map(|n| ClientShellAgent {
+        pane_id: format!("pane_{n}"),
+        workspace_id: "ws_1".into(),
+        tab_id: "tab_1".into(),
+        name: Some(format!("agent-{n}")),
+        display_agent: None,
+        agent: Some("pi".into()),
+        title: None,
+        terminal_title: None,
+        terminal_title_stripped: None,
+        agent_status: AgentStatus::Done,
+        state_change_seq: n,
+        state_labels: Vec::new(),
+        tokens: Vec::new(),
+        focused: n == 1,
+    }).collect();
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(projected));
+    state.set_pane_surface(surface());
+    state.compose(106, 24).expect("expanded");
+    let divider = state.hits.sidebar_section_divider;
+    assert!(divider.y < state.hits.sidebar_divider.height.div_ceil(2));
+    assert!(state.hits.agent_max_scroll > 0 && state.hits.workspace_max_scroll > 0);
+    let wheel = |s: &mut ClientShellState, col, row, kind| {
+        let event = RawInputEvent::Mouse(MouseEvent {
+            kind, column: col, row, modifiers: KeyModifiers::empty(),
+        });
+        let input = s.handle_raw_events(vec![event]);
+        assert!(input.repaint);
+        assert!(input.actions.is_empty(), "wheel must not focus another workflow or forward to the pane");
+        s.compose(106, 24).expect("wheel updates chrome");
+    };
+    let header = state.hits.sidebar_divider.y;
+    wheel(&mut state, divider.x, header, MouseEventKind::ScrollDown);
+    assert_eq!((state.workspace_scroll, state.agent_scroll), (1, 0));
+    wheel(&mut state, divider.x, divider.y + 1, MouseEventKind::ScrollDown);
+    assert_eq!((state.workspace_scroll, state.agent_scroll), (1, 1));
+    wheel(&mut state, divider.x, header, MouseEventKind::ScrollUp);
+    assert_eq!((state.workspace_scroll, state.agent_scroll), (0, 1));
+    wheel(&mut state, divider.x, divider.y + 1, MouseEventKind::ScrollUp);
+    assert_eq!((state.workspace_scroll, state.agent_scroll), (0, 0));
+    state.sidebar_collapsed = true;
+    state.compose(106, 24).expect("collapsed");
+    let work = state.hits.workspace_body;
+    let agents = state.hits.agent_body;
+    wheel(&mut state, work.x, work.y, MouseEventKind::ScrollDown);
+    wheel(&mut state, agents.x, agents.y, MouseEventKind::ScrollDown);
+    assert_eq!((state.workspace_scroll, state.agent_scroll), (1, 1));
+    assert_eq!(state.hits.workspaces[0].workspace_id, "ws_2");
 }

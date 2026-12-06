@@ -21,7 +21,9 @@ pub(crate) fn copy_feedback_rect(
         return Rect::default();
     }
 
-    let content_width = feedback.message.len() as u16 + 4;
+    let content_width = super::text::display_width(&feedback.message)
+        .saturating_add(4)
+        .min(usize::from(u16::MAX)) as u16;
     let width = content_width.min(area.width);
     let height = 3u16.min(area.height);
     let x = match position {
@@ -86,6 +88,60 @@ pub(crate) fn render_copy_feedback_buffer(
     feedback_area
 }
 
+/// Snapshot and API diagnostics are intentionally canonical. Translate the
+/// known banner structure on every draw, so connected endpoints and an open
+/// session both follow the *displaying client's* current language.
+fn diagnostic_text(line: &str, zh: bool) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    if !zh {
+        return Cow::Borrowed(line);
+    }
+    let (lead, payload) = [
+        ("client + endpoint: ", "客户端和端点："),
+        ("client: ", "客户端："),
+        ("endpoint: ", "端点："),
+    ]
+    .into_iter()
+    .find_map(|(en, zh)| line.strip_prefix(en).map(|s| (zh, s)))
+    .unwrap_or(("", line));
+    if let Some(summary) = payload.strip_suffix("; herdr config check") {
+        let (target, impact) = [
+            (" unreadable; using defaults", " 无法读取，已使用默认设置"),
+            (" invalid; using defaults", " 无效，已使用默认设置"),
+            (
+                " unreadable; keeping current config",
+                " 无法读取，已保留当前配置",
+            ),
+            (" invalid; keeping current config", " 无效，已保留当前配置"),
+            (" has unknown keys", " 含有未知配置项"),
+        ]
+        .into_iter()
+        .find_map(|(en, zh)| summary.strip_suffix(en).map(|s| (s, zh)))
+        .unwrap_or((summary, " 存在配置问题"));
+        return Cow::Owned(format!(
+            "{lead}{target}{impact}；运行 herdr config check 查看详情"
+        ));
+    }
+    for (en, zh) in [
+        (
+            "failed to update release notes status: ",
+            "无法保存更新说明的阅读状态：",
+        ),
+        (
+            "failed to update announcement status: ",
+            "无法保存公告的阅读状态：",
+        ),
+    ] {
+        if let Some(detail) = payload.strip_prefix(en) {
+            return Cow::Owned(format!("{lead}{zh}{detail}"));
+        }
+    }
+    if !lead.is_empty() {
+        return Cow::Owned(format!("{lead}{payload}"));
+    }
+    Cow::Borrowed(line)
+}
+
 pub(crate) fn render_config_diagnostic_buffer(
     buffer: &mut Buffer,
     area: Rect,
@@ -105,8 +161,9 @@ pub(crate) fn render_config_diagnostic_buffer(
         .take(area.height as usize)
         .enumerate()
     {
+        let line = diagnostic_text(line, crate::i18n::is_zh());
         let text = format!(" {line} ");
-        let width = (text.len() as u16).min(area.width);
+        let width = super::text::display_width(&text).min(usize::from(area.width)) as u16;
         let diagnostic_area = Rect::new(
             area.x + area.width.saturating_sub(width),
             area.y + row as u16,
@@ -128,32 +185,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn diagnostic_uses_display_locale_without_changing_snapshot_or_command() {
+        let snapshot = "client + endpoint: my-config.toml unreadable; keeping current config; herdr config check";
+        assert_eq!(diagnostic_text(snapshot, false), snapshot);
+        assert_eq!(diagnostic_text(snapshot, true), "客户端和端点：my-config.toml 无法读取，已保留当前配置；运行 herdr config check 查看详情");
+        assert_eq!(
+            diagnostic_text("opaque diagnostic", true),
+            "opaque diagnostic"
+        );
+    }
+
+    #[test]
     fn config_diagnostic_uses_non_accent_fill_foreground() {
-        use crate::terminal_theme::{RgbColor, TerminalTheme};
-        let mut host = TerminalTheme {
-            foreground: Some(RgbColor {
-                r: 238,
-                g: 238,
-                b: 238,
-            }),
-            background: Some(RgbColor {
-                r: 16,
-                g: 16,
-                b: 16,
-            }),
-            ..Default::default()
-        };
-        host.palette[4] = Some(RgbColor {
-            r: 20,
-            g: 20,
-            b: 245,
-        });
-        host.palette[8] = Some(RgbColor {
-            r: 24,
-            g: 24,
-            b: 24,
-        });
-        let palette = Palette::terminal_for_host(&host);
+        let mut palette = Palette::terminal_dark();
+        palette.accent_fg = Some(ratatui::style::Color::White);
         assert_ne!(palette.accent_foreground(), palette.fill_foreground());
         let area = Rect::new(0, 0, 40, 1);
         let mut buffer = Buffer::empty(area);
@@ -164,6 +209,28 @@ mod tests {
         let cell = &buffer[(diagnostic.x + 2, diagnostic.y)];
         assert_eq!(cell.bg, palette.yellow);
         assert_eq!(cell.fg, palette.fill_foreground());
+    }
+
+    #[test]
+    fn chinese_toasts_use_terminal_cells_instead_of_utf8_bytes() {
+        let area = Rect::new(0, 0, 50, 4);
+        let feedback = CopyFeedback {
+            message: "已复制".into(),
+        };
+        assert_eq!(
+            copy_feedback_rect(area, &feedback, 0, ToastClipboardPosition::TopRight).width,
+            10
+        );
+        let mut buffer = Buffer::empty(area);
+        let mut rect = Rect::default();
+        render_config_diagnostic_buffer(
+            &mut buffer,
+            area,
+            "配置错误",
+            &Palette::terminal_dark(),
+            |r| rect = r,
+        );
+        assert_eq!((rect.x, rect.width), (40, 10));
     }
 
     #[test]

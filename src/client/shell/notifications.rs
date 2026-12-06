@@ -1,6 +1,7 @@
 #[cfg(test)]
 use super::notification_policy::COMPLETION_RECHECK_INTERVAL;
 use super::*;
+use crate::i18n::tr;
 use ratatui::{
     style::Color,
     text::{Line, Span},
@@ -64,6 +65,43 @@ pub(super) fn render_mobile_notice_banner(
     rect
 }
 
+// Localize semantic events only; application/agent-authored titles remain verbatim.
+pub(super) fn notification_title(event: &SemanticNotification, compact: bool) -> String {
+    let title = &event.title;
+    let zh = crate::i18n::is_zh();
+    match event.kind {
+        SemanticNotificationKind::NeedsAttention if zh || compact => title
+            .strip_suffix(" needs attention")
+            .map(|agent| format!("{agent}{}", tr(" waiting", " 等待处理")))
+            .unwrap_or_else(|| title.clone()),
+        SemanticNotificationKind::Finished if zh || compact => title
+            .strip_suffix(" finished")
+            .map(|agent| format!("{agent}{}", tr(" done", " 已完成")))
+            .unwrap_or_else(|| title.clone()),
+        SemanticNotificationKind::UpdateInstalled if compact => {
+            tr("update ready", "更新已就绪").to_owned()
+        }
+        SemanticNotificationKind::UpdateInstalled if zh => {
+            if title == "reloaded config" {
+                "已重新加载配置".to_owned()
+            } else if title == "Agent detection rules updated" {
+                "智能体识别规则已更新".to_owned()
+            } else if let Some(version) = title
+                .strip_prefix("Herdr v")
+                .or_else(|| title.strip_prefix('v'))
+                .and_then(|v| v.strip_suffix(" available"))
+            {
+                format!("新版本 v{version} 已就绪")
+            } else if let Some(agent) = title.strip_suffix(" updated") {
+                format!("{agent} 已更新")
+            } else {
+                title.clone()
+            }
+        }
+        _ => title.clone(),
+    }
+}
+
 pub(super) fn render_mobile_notification_banner(
     buffer: &mut Buffer,
     area: Rect,
@@ -72,20 +110,7 @@ pub(super) fn render_mobile_notification_banner(
     palette: &Palette,
 ) -> Rect {
     let event = &notification.event;
-    let title = match event.kind {
-        SemanticNotificationKind::NeedsAttention => event
-            .title
-            .strip_suffix(" needs attention")
-            .map(|agent| format!("{agent} waiting"))
-            .unwrap_or_else(|| event.title.clone()),
-        SemanticNotificationKind::Finished => event
-            .title
-            .strip_suffix(" finished")
-            .map(|agent| format!("{agent} done"))
-            .unwrap_or_else(|| event.title.clone()),
-        SemanticNotificationKind::UpdateInstalled => "update ready".to_owned(),
-        SemanticNotificationKind::Custom => event.title.clone(),
-    };
+    let title = notification_title(event, true);
     let dot_color = match event.kind {
         SemanticNotificationKind::NeedsAttention => palette.red,
         SemanticNotificationKind::Finished => palette.blue,
@@ -196,7 +221,7 @@ pub(super) fn render_visible_notification(
     render_notification_card(
         buffer,
         area,
-        &event.title,
+        &notification_title(event, false),
         event.body.as_deref().unwrap_or_default(),
         event.position.unwrap_or(default_position),
         top_offset,
@@ -225,6 +250,22 @@ mod tests {
             },
             deadline: std::time::Instant::now(),
         }
+    }
+
+    #[test]
+    fn chinese_semantic_notifications_keep_agent_names_and_custom_text() {
+        let original = crate::i18n::language();
+        crate::i18n::set_language("zh-CN");
+        let mut event = notification().event;
+        event.kind = SemanticNotificationKind::NeedsAttention;
+        event.title = "Phoenix CLI needs attention".into();
+        assert_eq!(notification_title(&event, false), "Phoenix CLI 等待处理");
+        event.kind = SemanticNotificationKind::Custom;
+        assert_eq!(
+            notification_title(&event, true),
+            "Phoenix CLI needs attention"
+        );
+        crate::i18n::set_language(original);
     }
 
     #[test]

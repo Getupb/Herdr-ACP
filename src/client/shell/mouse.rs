@@ -123,7 +123,10 @@ impl ClientShellState {
             Ok(_) => {
                 self.pane_scroll_queued.remove(&pane_id);
                 self.pane_scroll_targets.remove(&pane_id);
-                self.set_endpoint_error("endpoint returned an unexpected pane-scroll result");
+                self.set_endpoint_error(crate::i18n::tr(
+                    "endpoint returned an unexpected pane-scroll result",
+                    "端点返回了无法识别的窗格滚动结果",
+                ));
                 true
             }
             Err(_) => {
@@ -509,9 +512,14 @@ impl ClientShellState {
     }
 
     fn workspace_drop_target_at(&self, point: (u16, u16)) -> Option<(Option<String>, u16)> {
-        if self.hits.workspace_body.height == 0
-            || point.1 < self.hits.workspace_body.y.saturating_sub(1)
-            || point.1 >= self.hits.new_workspace.y
+        // The row immediately below the visible list is reserved for drops.
+        // The new-workspace button now lives in the header, not at this boundary.
+        let body = self.hits.workspace_body;
+        if body.height == 0
+            || point.0 < body.x
+            || point.0 >= body.right()
+            || point.1 < body.y.saturating_sub(1)
+            || point.1 > body.bottom()
             || self.hits.workspaces.iter().any(|hit| {
                 hit.endpoint_id != self.active_endpoint_id && super::contains(hit.rect, point)
             })
@@ -573,7 +581,7 @@ impl ClientShellState {
                     .map(|workspace| workspace.workspace_id.clone())
             });
             let row = last_hit.rect.bottom();
-            if row < self.hits.new_workspace.y {
+            if row <= body.bottom() {
                 slots.push((before, row));
             }
         }
@@ -681,6 +689,9 @@ impl ClientShellState {
     /// Hit-test order determines which overlapping control receives the event;
     /// the sidebar toggle takes precedence over the agent scrollbar beneath it.
     pub(super) fn handle_mouse(&mut self, mouse: MouseEvent, outcome: &mut ClientShellInput) {
+        if self.open_acp_prompt(mouse, outcome) || self.route_acp_controls_mouse(mouse, outcome) {
+            return;
+        }
         self.update_link_hover(mouse, outcome);
         let point = (mouse.column, mouse.row);
         if self.mode == ClientShellMode::Navigate
@@ -945,6 +956,7 @@ impl ClientShellState {
         if self.popup_terminal_id.is_some() {
             return;
         }
+        if self.route_outputs_mouse(mouse, outcome) { return; }
         if self.config.mouse_capture
             && !self.replaying_url_click
             && self.overlay.is_none()
@@ -1224,7 +1236,7 @@ impl ClientShellState {
                     .max(mouse.row.abs_diff(press.start_row));
                 if delta >= 1 {
                     let source_workspace_id = press.workspace_id.clone();
-                    let draggable = self.endpoint_workspace_is_draggable(press);
+                    let draggable = !self.sidebar_collapsed && self.endpoint_workspace_is_draggable(press);
                     if draggable {
                         if let Some(target) = self.workspace_drop_target_at(point) {
                             self.chrome_drag = Some(ClientChromeDrag::Workspace {
@@ -1519,7 +1531,24 @@ impl ClientShellState {
             }
             return;
         }
+        if self.route_acp_tab_picker_mouse(mouse, outcome) {
+            return;
+        }
         if matches!(self.overlay, Some(ClientShellOverlay::Settings(_))) {
+            if super::contains(self.hits.settings_popup, point) {
+                let delta = match mouse.kind {
+                    MouseEventKind::ScrollUp => -3,
+                    MouseEventKind::ScrollDown => 3,
+                    _ => 0,
+                };
+                if delta != 0 {
+                    if !self.scroll_appearance(delta) {
+                        self.move_settings_selection(delta);
+                    }
+                    outcome.repaint = true;
+                    return;
+                }
+            }
             if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
                 if let Some((_, section)) = self
                     .hits
@@ -1529,6 +1558,18 @@ impl ClientShellState {
                     .copied()
                 {
                     self.select_settings_section(section, outcome);
+                } else if let Some((_, action)) = self.hits.appearance_actions.iter()
+                    .find(|(r, _)| super::contains(*r, point)).copied()
+                {
+                    self.appearance_action(action, outcome);
+                } else if let Some((_, action)) = self
+                    .hits
+                    .acp_actions
+                    .iter()
+                    .find(|(rect, _)| super::contains(*rect, point))
+                    .copied()
+                {
+                    self.handle_acp_action(action, outcome);
                 } else if let Some((_, index)) = self
                     .hits
                     .settings_choices
@@ -1548,6 +1589,8 @@ impl ClientShellState {
                     );
                     if immediate {
                         self.apply_settings_choice(outcome);
+                    } else {
+                        self.commit_preset_choice(false, outcome);
                     }
                     outcome.repaint = true;
                 } else if super::contains(self.hits.overlay_primary, point) {
@@ -1781,6 +1824,23 @@ impl ClientShellState {
             return;
         }
 
+        // A wheel gesture belongs to the left section below the pointer,
+        // including its heading; never retarget it to the focused terminal.
+        let section_divider = self.hits.sidebar_section_divider;
+        let workspace_wheel = if section_divider.is_empty() {
+            self.hits.workspace_body
+        } else {
+            let body = self.hits.workspace_body;
+            Rect::new(body.x, self.hits.sidebar_divider.y, body.width, section_divider.y.saturating_sub(self.hits.sidebar_divider.y))
+        };
+        let agent_wheel = if section_divider.is_empty() {
+            self.hits.agent_body
+        } else {
+            let body = self.hits.agent_body;
+            let top = section_divider.y.saturating_add(1);
+            Rect::new(body.x, top, body.width, body.bottom().saturating_sub(top))
+        };
+
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Right) => {
                 let pane_hit = self
@@ -1895,14 +1955,14 @@ impl ClientShellState {
                     outcome,
                 );
             }
-            MouseEventKind::ScrollUp if super::contains(self.hits.agent_body, point) => {
+            MouseEventKind::ScrollUp if super::contains(agent_wheel, point) => {
                 let next = self.agent_scroll.saturating_sub(1);
                 if next != self.agent_scroll {
                     self.agent_scroll = next;
                     outcome.repaint = true;
                 }
             }
-            MouseEventKind::ScrollDown if super::contains(self.hits.agent_body, point) => {
+            MouseEventKind::ScrollDown if super::contains(agent_wheel, point) => {
                 let next = self
                     .agent_scroll
                     .saturating_add(1)
@@ -1912,14 +1972,14 @@ impl ClientShellState {
                     outcome.repaint = true;
                 }
             }
-            MouseEventKind::ScrollUp if super::contains(self.hits.workspace_body, point) => {
+            MouseEventKind::ScrollUp if super::contains(workspace_wheel, point) => {
                 let next = self.workspace_scroll.saturating_sub(1);
                 if next != self.workspace_scroll {
                     self.workspace_scroll = next;
                     outcome.repaint = true;
                 }
             }
-            MouseEventKind::ScrollDown if super::contains(self.hits.workspace_body, point) => {
+            MouseEventKind::ScrollDown if super::contains(workspace_wheel, point) => {
                 let next = self
                     .workspace_scroll
                     .saturating_add(1)
@@ -2044,6 +2104,10 @@ impl ClientShellState {
                 if super::contains(self.hits.global_launcher, point) {
                     self.toggle_global_menu();
                     outcome.repaint = true;
+                    return;
+                }
+                if super::contains(self.hits.open_workspace, point) {
+                    self.begin_workspace_open(outcome);
                     return;
                 }
                 if super::contains(self.hits.new_workspace, point) {

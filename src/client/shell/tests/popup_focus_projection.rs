@@ -1055,7 +1055,9 @@ fn pending_scroll_target_does_not_relabel_an_older_surface() {
 
 #[test]
 fn retained_surface_patch_updates_only_pane_cells_without_recomposing_chrome() {
-    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    let mut cfg=Config::default();
+    cfg.theme.name=Some("terminal-light".into());
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&cfg));
     state.set_snapshot(Box::new(snapshot()));
     let pane_surface = surface();
     let mut updated_pane = pane_surface.panes[0].clone();
@@ -1095,6 +1097,8 @@ fn retained_surface_patch_updates_only_pane_cells_without_recomposing_chrome() {
     let pane_index = usize::from(layout.pane_surface.y) * usize::from(patched.width)
         + usize::from(layout.pane_surface.x);
     assert_eq!(patched.cells[pane_index].symbol, "N");
+    assert_eq!(patched.cells[pane_index].bg,crate::protocol::color_to_u32(state.config.palette.panel_bg));
+    assert_eq!(patched.cells[pane_index].fg,crate::protocol::color_to_u32(state.config.palette.text));
     assert_eq!(
         patched.cells[0], composed.cells[0],
         "sidebar chrome changed"

@@ -178,9 +178,19 @@ impl ClientShellState {
         if self.snapshot.is_none() {
             return;
         }
+        self.open_settings_overlay();
+        if self.config.acp_profile && self.active_endpoint_id.is_local() {
+            self.select_settings_section(ClientSettingsSection::AcpLanguage, outcome);
+            return;
+        }
+        self.persist_onboarding_completion();
+        self.open_connection_cli(outcome);
+    }
+
+    pub(super) fn persist_onboarding_completion(&mut self) {
         if let Err(error) = crate::config::update_file_at(
             &self.config.local_config_path,
-            "onboarding setting",
+            crate::i18n::tr("onboarding setting", "入门引导设置"),
             |content| {
                 Ok(crate::config::upsert_top_level_bool(
                     content,
@@ -190,10 +200,9 @@ impl ClientShellState {
             },
         ) {
             self.set_local_config_diagnostic(Some(error));
+            return;
         }
         self.config.startup_onboarding = false;
-        self.open_settings_overlay();
-        self.select_settings_section(ClientSettingsSection::Integrations, outcome);
     }
 
     pub(super) fn open_navigator_overlay(&mut self) {
@@ -352,7 +361,7 @@ impl ClientShellState {
             .map(crate::workspace::derive_label_from_cwd)
             .unwrap_or_else(|| "workspace".to_owned());
         self.overlay = Some(ClientShellOverlay::Rename(ClientRenameOverlay {
-            title: "new workspace",
+            title: crate::i18n::tr("new workspace", "新建工作区"),
             input: TextEditor::new(&suggested_name, true),
             target: ClientRenameTarget::NewWorkspace {
                 source_workspace_id,
@@ -377,7 +386,7 @@ impl ClientShellState {
             return;
         };
         self.overlay = Some(ClientShellOverlay::Rename(ClientRenameOverlay {
-            title: "rename workspace",
+            title: crate::i18n::tr("rename workspace", "重命名工作区"),
             input: TextEditor::new(&workspace.label, false),
             target: ClientRenameTarget::Workspace { workspace_id },
         }));
@@ -398,7 +407,7 @@ impl ClientShellState {
             + 1)
         .to_string();
         self.overlay = Some(ClientShellOverlay::Rename(ClientRenameOverlay {
-            title: "new tab",
+            title: crate::i18n::tr("new tab", "新建标签页"),
             input: TextEditor::new(&default_name, true),
             target: ClientRenameTarget::NewTab {
                 workspace_id,
@@ -418,7 +427,7 @@ impl ClientShellState {
             return;
         };
         self.overlay = Some(ClientShellOverlay::Rename(ClientRenameOverlay {
-            title: "rename tab",
+            title: crate::i18n::tr("rename tab", "重命名标签页"),
             input: TextEditor::new(&tab.label, false),
             target: ClientRenameTarget::Tab {
                 tab_id: tab.tab_id.clone(),
@@ -439,7 +448,7 @@ impl ClientShellState {
             return;
         };
         self.overlay = Some(ClientShellOverlay::Rename(ClientRenameOverlay {
-            title: "rename pane",
+            title: crate::i18n::tr("rename pane", "重命名窗格"),
             input: TextEditor::new(
                 pane.label.as_deref().unwrap_or_default(),
                 pane.label.is_none(),
@@ -451,7 +460,7 @@ impl ClientShellState {
     }
 
     pub(super) fn insert_overlay_text(&mut self, text: &str) -> bool {
-        if self.insert_worktree_overlay_text(text) {
+        if self.insert_appearance_text(text) || self.insert_acp_settings_text(text) || self.insert_worktree_overlay_text(text) {
             return true;
         }
         match self.overlay.as_mut() {
@@ -598,6 +607,13 @@ impl ClientShellState {
                 }
                 _ => {}
             }
+            return;
+        }
+
+        if self.route_acp_controls_key(key, outcome) {
+            return;
+        }
+        if self.route_acp_tab_picker_key(key, outcome) {
             return;
         }
 
@@ -942,6 +958,11 @@ impl ClientShellState {
         };
         let trimmed = rename.input.trim();
         let method = match rename.target {
+            ClientRenameTarget::OpenWorkspace => {
+                self.open_workspace_folder(trimmed.trim_matches('"'), outcome);
+                outcome.repaint = true;
+                return;
+            }
             ClientRenameTarget::NewWorkspace {
                 source_workspace_id,
                 cwd,
@@ -1108,7 +1129,11 @@ impl ClientShellState {
                 })
             {
                 self.receive_endpoint_unavailable(
-                    "Close target changed; try closing it again".into(),
+                    crate::i18n::tr(
+                        "Close target changed; try closing it again",
+                        "要关闭的目标已更改，请重试",
+                    )
+                    .into(),
                 );
                 return;
             }
@@ -1200,12 +1225,20 @@ impl ClientShellState {
             })
             .sum::<usize>();
         let panes = if pane_count == 1 {
-            "1 pane".to_owned()
+            crate::i18n::tr("1 pane", "1 个窗格").to_owned()
         } else {
-            format!("{pane_count} panes")
+            if crate::i18n::is_zh() {
+                format!("{pane_count} 个窗格")
+            } else {
+                format!("{pane_count} panes")
+            }
         };
         let scope = if closes_group {
-            format!("{} workspaces, {panes}", group.len())
+            if crate::i18n::is_zh() {
+                format!("{} 个工作区，{panes}", group.len())
+            } else {
+                format!("{} workspaces, {panes}", group.len())
+            }
         } else {
             panes
         };
@@ -1215,9 +1248,9 @@ impl ClientShellState {
                 close_group: closes_group,
                 tab_target,
                 title: if closes_group {
-                    "Close worktree group?".to_owned()
+                    crate::i18n::tr("Close worktree group?", "关闭这组工作树？").to_owned()
                 } else {
-                    "Close workspace?".to_owned()
+                    crate::i18n::tr("Close workspace?", "关闭工作区？").to_owned()
                 },
                 detail: format!("{} — {scope}", workspace.label),
             },

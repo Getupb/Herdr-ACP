@@ -196,6 +196,7 @@ fn run_client_with_mode(
         };
     let shell_config = client_rendered_shell.then(|| {
         shell::ClientShellConfig::from_config(&loaded_config.config)
+            .with_appearance()
             .with_startup_config_diagnostic(startup_config_diagnostic)
             .with_startup_onboarding(loaded_config.config.should_show_onboarding())
             .with_keybinding_source(keybinding_source)
@@ -266,7 +267,10 @@ fn run_client_with_mode(
         setup_terminal(mouse_capture)
     }
     .map_err(|err| {
-        eprintln!("herdr: failed to set up terminal: {err}");
+        eprintln!(
+            "herdr: {} {err}",
+            crate::i18n::tr("failed to set up terminal:", "无法初始化终端：")
+        );
         err
     })?;
     loop_config.host_escape_disambiguation_active =
@@ -487,6 +491,14 @@ async fn run_client_loop(
         remote_image_paste_key: config.remote_image_paste_key,
         redraw_on_focus_gained: config.redraw_on_focus_gained,
         repaint_pending: false,
+        #[cfg(windows)]
+        windows_host_workspace: None,
+        #[cfg(windows)]
+        windows_indicator_preview: None,
+        #[cfg(windows)]
+        windows_chrome_popup: None,
+        #[cfg(windows)]
+        windows_appearance_prompt: None,
         presentation_frozen: false,
         deferred_local_activation: None,
         draw_host_cursor,
@@ -848,6 +860,73 @@ async fn run_client_loop(
                 }
             }
             ClientLoopEvent::EndpointCatalog(reload) => pending_catalog = Some(reload),
+            ClientLoopEvent::OpenLocalAcpTab {
+                boot_id,
+                params,
+                label,
+                focus,
+                workspace_main,
+            } => {
+                if !is_remote_client
+                    && write_stream.active_id().is_local()
+                    && write_stream.active_surface_available()
+                    && state.shell.as_ref().and_then(|shell| {
+                        shell.endpoint_boot_id(&endpoint::ClientEndpointId::Local)
+                    }) == Some(boot_id.as_str())
+                {
+                    let tx = event_tx.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let result = shell_runtime::open_local_acp_tab(*params, label, workspace_main);
+                        let _ = tx.blocking_send(ClientLoopEvent::LocalAcpTabOpened {
+                            boot_id,
+                            focus,
+                            result,
+                        });
+                    });
+                }
+            }
+            ClientLoopEvent::LocalAcpTabOpened {
+                boot_id,
+                focus,
+                result,
+            } => {
+                if !write_stream.active_id().is_local() || !write_stream.active_surface_available()
+                {
+                    continue;
+                }
+                let Some(shell) = state.shell.as_mut() else {
+                    continue;
+                };
+                if shell.endpoint_boot_id(&endpoint::ClientEndpointId::Local)
+                    != Some(boot_id.as_str())
+                {
+                    continue;
+                }
+                let (repaint, actions) = match result {
+                    Ok((tab_id, rename_error)) => (
+                        rename_error.is_some_and(|message| shell.report_acp_tab_error(message)),
+                        if focus {
+                            shell.focus_endpoint_target(shell::ClientEndpointFocusTarget::Tab(
+                                tab_id,
+                            ))
+                        } else {
+                            Vec::new()
+                        },
+                    ),
+                    Err(message) => (shell.report_acp_tab_error(message), Vec::new()),
+                };
+                let (_, dispatch_repaint) = dispatch_client_shell_actions(
+                    actions,
+                    &mut endpoint_commands,
+                    &mut write_stream,
+                    state.shell.as_mut(),
+                    &mut state.detached_process_children,
+                    &mut scheduled_activation,
+                )?;
+                if repaint || dispatch_repaint {
+                    state.request_repaint();
+                }
+            }
             #[cfg(unix)]
             ClientLoopEvent::StdinInput(data) => {
                 let image_bridge_active = endpoint_accepts_local_images(
@@ -2290,7 +2369,11 @@ async fn run_client_loop(
                         &failure.endpoint_id,
                         failure.generation,
                         now,
-                        &format!("{}; reconnecting", failure.message),
+                        &format!(
+                            "{}; {}",
+                            failure.message,
+                            crate::i18n::tr("reconnecting", "正在重新连接")
+                        ),
                     ) {
                         clear_endpoint_host_effects(
                             &mut state,
@@ -2349,7 +2432,14 @@ async fn run_client_loop(
                         outcome.repaint |= notification_repaint
                             | shell.tick_copy_feedback(now)
                             | shell.tick_workspace_highlight(now)
-                            | shell.tick_endpoint_error(now);
+                            | shell.tick_endpoint_error(now)
+                            | shell.tick_acp_tab_picker()
+                            | shell.tick_acp_tab_controls()
+                            | shell.tick_outputs(now);
+                        #[cfg(windows)]
+                        shell.tick_workspace_open(&mut outcome);
+                        let settings_repaint = shell.tick_acp_settings(&mut outcome) | shell.tick_appearance();
+                        outcome.repaint |= settings_repaint;
                         let frame = outcome
                             .repaint
                             .then(|| shell.compose(state.reported_size.0, state.reported_size.1))

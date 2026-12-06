@@ -248,10 +248,10 @@ Windows では、カスタムコマンド文字列に `cmd.exe /d /c` が使わ�
 
 ```toml
 [theme]
-name = "catppuccin"
+name = "terminal-dark"
 ```
 
-すべての組み込みテーマは、[設定リファレンス](/docs/config-reference/)で `theme.name` を検索してください。Herdr の UI 色をホストターミナルの ANSI パレットに従わせたいときは `terminal` を使ってください。
+Herdr には端末テーマが 3 種類、印象テーマが 6 種類あります。
 
 Unix では、リサイズまたは `SIGWINCH` 後の再描画時にも、Herdr はホストターミナルの色を再読み込みします。テーマ切り替えツールがライト/ダーク通知を送らずに OSC でターミナル色を変更する場合は、新しいパレットを適用した後に `kill -WINCH <client-pid>` を送ってください。サーバーではなく、アタッチ中の Herdr クライアントを対象にします。既存のペインは動作し続けます。直接の `herdr terminal attach` セッションでは、パレットの問い合わせはアタッチ先アプリケーションに委ねられます。
 
@@ -259,13 +259,13 @@ Unix では、リサイズまたは `SIGWINCH` 後の再描画時にも、Herdr 
 
 ```toml
 [theme]
-name = "catppuccin"
+name = "terminal-dark"
 auto_switch = true
-light_name = "catppuccin-latte"
-dark_name = "catppuccin"
+light_name = "terminal-light"
+dark_name = "terminal-dark"
 ```
 
-`auto_switch` のデフォルトは `false` なので、既存のテーマ設定は手動の挙動を保ちます。`light_name` または `dark_name` を省略すると、設定された `name` に対応する組み込みの姉妹テーマが存在する場合はそれを使います。たとえば `tokyo-night`/`tokyo-night-day` や `gruvbox`/`gruvbox-light` です。設定画面でテーマを手動選択すると `auto_switch` は無効になります。
+明暗のテーマを指定しない場合、端末ブルーはダークモードで、印象テーマはライトモードで維持されます。それ以外は端末ダークまたは端末ライトを使います。手動選択すると自動切替は無効になります。
 
 個々の色を上書きできます:
 

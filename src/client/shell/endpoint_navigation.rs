@@ -236,7 +236,11 @@ impl ClientShellState {
     ) {
         if !self.retry_machine(endpoint_id) {
             let label = self.endpoint_label(endpoint_id).to_owned();
-            self.receive_endpoint_unavailable(format!("{label} is not ready"));
+            self.receive_endpoint_unavailable(if crate::i18n::is_zh() {
+                format!("{label} 尚未就绪")
+            } else {
+                format!("{label} is not ready")
+            });
         }
         outcome.repaint = true;
     }

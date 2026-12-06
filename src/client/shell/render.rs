@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 
 #[path = "../shell/overlays.rs"]
 mod overlays;
@@ -10,6 +11,8 @@ mod tabs;
 pub(super) use super::agent_sidebar::{ordered_agent_pane_ids, render_agent_panel};
 pub(super) use super::aggregate_navigation::navigator_rows as client_navigator_rows;
 pub(super) use overlays::{render_client_overlay, render_context_menu, render_global_menu};
+#[cfg(test)]
+pub(super) use overlays::chrome_modal_palette;
 pub(super) use sidebar::{render_collapsed_sidebar, render_sidebar, workspace_entries};
 pub(super) use tabs::{render_tab_bar, tab_bar_status_width};
 
@@ -24,6 +27,25 @@ pub(in crate::client::shell) fn render_sidebar_background(
         if let Some(cell) = buffer.cell_mut((separator_x, y)) {
             cell.set_symbol("│");
             cell.set_style(Style::default().fg(palette.surface_dim));
+        }
+    }
+}
+
+// Clear the columns reserved by layout after both sidebar renderers. Row
+// highlights and wide-character continuation flags must not leak across them.
+pub(super) fn paint_pane_gutters(buffer: &mut Buffer, layout: &ClientShellLayout, palette: &Palette) {
+    if !layout.mobile_header.is_empty() {
+        return;
+    }
+    let left = (!layout.sidebar.is_empty()).then(|| layout.sidebar.right() - 1);
+    let right = layout.pane_surface.right();
+    let right = (right < buffer.area.right()).then_some(right);
+    for x in [left, right].into_iter().flatten() {
+        for y in buffer.area.y..buffer.area.bottom() {
+            if let Some(cell) = buffer.cell_mut((x, y)) {
+                cell.reset();
+                cell.set_style(Style::default().bg(palette.panel_bg));
+            }
         }
     }
 }
@@ -72,53 +94,53 @@ pub(super) fn render_mode_bar(
     let prefix_rhs = |bindings: &crate::config::ActionKeybinds| {
         bindings
             .prefix_rhs_label()
-            .unwrap_or_else(|| "unset".to_owned())
+            .unwrap_or_else(|| tr("unset", "未设置").to_owned())
     };
 
     let mut segments = Vec::<(String, Style)>::new();
     if let Some(error) = endpoint_error {
         segments.extend([
-            (" ERROR ".to_owned(), mode_style),
+            (tr(" ERROR ", " 错误 ").to_owned(), mode_style),
             (format!(" {error}"), base),
         ]);
     } else {
         match mode {
             ClientShellMode::Prefix => {
                 segments.extend([
-                    (" PREFIX ".to_owned(), mode_style),
+                    (tr(" PREFIX ", " 前缀键 ").to_owned(), mode_style),
                     (" ".to_owned(), base),
                     ("esc".to_owned(), key),
-                    (" cancel  ".to_owned(), base),
+                    (tr(" cancel  ", " 取消  ").to_owned(), base),
                     (prefix, key),
-                    (" send prefix  ".to_owned(), base),
+                    (tr(" send prefix  ", " 发送前缀键  ").to_owned(), base),
                     (prefix_rhs(&keybinds.keybinds.workspace_picker), key),
-                    (" workspace nav  ".to_owned(), base),
+                    (tr(" workspace nav  ", " 工作区导航  ").to_owned(), base),
                     (prefix_rhs(&keybinds.keybinds.help), key),
-                    (" keybinds".to_owned(), base),
+                    (tr(" keybinds", " 快捷键").to_owned(), base),
                 ]);
             }
             ClientShellMode::Navigate => {
                 segments.extend([
-                    (" NAVIGATE ".to_owned(), mode_style),
-                    (" esc back  ".to_owned(), base),
+                    (tr(" NAVIGATE ", " 导航 ").to_owned(), mode_style),
+                    (tr(" esc back  ", " esc 返回  ").to_owned(), base),
                     ("↑/↓".to_owned(), key),
-                    (" workspace  ".to_owned(), base),
+                    (tr(" workspace  ", " 工作区  ").to_owned(), base),
                     ("tab".to_owned(), key),
-                    (" pane  ".to_owned(), base),
+                    (tr(" pane  ", " 窗格  ").to_owned(), base),
                     (prefix_rhs(&keybinds.keybinds.help), key),
-                    (" keybinds".to_owned(), base),
+                    (tr(" keybinds", " 快捷键").to_owned(), base),
                 ]);
             }
             ClientShellMode::Resize => {
                 segments.extend([
-                    (" RESIZE ".to_owned(), mode_style),
+                    (tr(" RESIZE ", " 调整大小 ").to_owned(), mode_style),
                     ("  ".to_owned(), base),
                     ("h/l".to_owned(), key),
-                    (" width  ".to_owned(), base),
+                    (tr(" width  ", " 宽度  ").to_owned(), base),
                     ("j/k".to_owned(), key),
-                    (" height  ".to_owned(), base),
+                    (tr(" height  ", " 高度  ").to_owned(), base),
                     ("esc".to_owned(), key),
-                    (" done".to_owned(), base),
+                    (tr(" done", " 完成").to_owned(), base),
                 ]);
             }
             ClientShellMode::Copy => {
@@ -128,14 +150,20 @@ pub(super) fn render_mode_bar(
                         crate::api::schema::PaneCopySearchDirection::Forward => "/",
                         crate::api::schema::PaneCopySearchDirection::Backward => "?",
                     };
-                    buffer.set_stringn(bar.x, bar.y, " COPY ", usize::from(bar.width), mode_style);
+                    buffer.set_stringn(
+                        bar.x,
+                        bar.y,
+                        tr(" COPY ", " 复制 "),
+                        usize::from(bar.width),
+                        mode_style,
+                    );
                     let prefix = 8.min(bar.width);
                     if bar.width >= 8 {
                         buffer.set_string(bar.x + 7, bar.y, marker, key);
                     }
-                    let footer = "  enter search  esc cancel";
+                    let footer = tr("  enter search  esc cancel", "  enter 搜索  esc 取消");
                     let footer_width = if bar.width >= 50 {
-                        footer.len() as u16
+                        display_width(footer)
                     } else {
                         0
                     };
@@ -160,9 +188,9 @@ pub(super) fn render_mode_bar(
                     return Some(bar);
                 } else {
                     let select = if copy_mode.selection.is_some() {
-                        "selecting"
+                        tr("selecting", "选择中")
                     } else {
-                        "select"
+                        tr("select", "选择")
                     };
                     let match_status = copy_mode
                         .search_current_global
@@ -171,23 +199,26 @@ pub(super) fn render_mode_bar(
                         .unwrap_or_default();
                     let (exit_keys, exit_label) =
                         if copy_mode.search_query.is_empty() && copy_mode.selection.is_none() {
-                            ("q/esc", " exit")
+                            ("q/esc", tr(" exit", " 退出"))
                         } else {
-                            ("esc", " clear  q exit")
+                            ("esc", tr(" clear  q exit", " 清除  q 退出"))
                         };
                     segments.extend([
-                        (" COPY ".to_owned(), mode_style),
+                        (tr(" COPY ", " 复制 ").to_owned(), mode_style),
                         (" ".to_owned(), base),
                         ("h/j/k/l w/b/e { }".to_owned(), key),
-                        (" move  ".to_owned(), base),
+                        (tr(" move  ", " 移动  ").to_owned(), base),
                         ("/ ?".to_owned(), key),
-                        (" search  ".to_owned(), base),
+                        (tr(" search  ", " 搜索  ").to_owned(), base),
                         ("n/N".to_owned(), key),
-                        (format!(" repeat{match_status}  "), base),
+                        (
+                            format!(" {}{match_status}  ", tr("repeat", "继续查找")),
+                            base,
+                        ),
                         ("v/space".to_owned(), key),
                         (format!(" {select}  "), base),
                         ("y/enter".to_owned(), key),
-                        (" copy  ".to_owned(), base),
+                        (tr(" copy  ", " 复制  ").to_owned(), base),
                         (exit_keys.to_owned(), key),
                         (exit_label.to_owned(), base),
                     ]);
@@ -219,7 +250,7 @@ pub(super) fn render_mode_bar(
             buffer,
             area,
             area.y,
-            " update ready",
+            tr(" update ready", " 更新已就绪"),
             Style::default()
                 .fg(palette.accent)
                 .bg(palette.panel_bg)
@@ -258,12 +289,14 @@ pub(super) fn render_shell(
     mut state: ShellRenderState<'_>,
 ) -> ShellHitMap {
     let mut hits = ShellHitMap::default();
+    let acp_tabs = state.active_endpoint_id.is_local() && super::actions::acp_native_tabs_mode();
     if layout.mobile_header.height > 0 {
         super::mobile::render_mobile_header(
             buffer,
             layout.mobile_header,
             snapshot,
             config,
+            acp_tabs,
             &mut hits,
         );
     }
@@ -293,9 +326,7 @@ pub(super) fn render_shell(
                 layout.sidebar,
                 snapshot,
                 config,
-                state
-                    .selected_workspace_id
-                    .map(|target| target.workspace_id.as_str()),
+                &mut state,
                 &mut hits,
             );
         } else {
@@ -318,6 +349,7 @@ pub(super) fn render_shell(
             state.tab_scroll,
             state.reveal_focused_tab,
             state.tab_drag_insert_index,
+            acp_tabs,
             &mut hits,
         );
     }
@@ -328,6 +360,7 @@ pub(super) fn render_shell(
         hits.agent_scrollbar = Rect::default();
         hits.agent_sort_toggle = Rect::default();
         hits.new_workspace = Rect::default();
+        hits.open_workspace = Rect::default();
         hits.machines.clear();
         hits.workspaces.clear();
         hits.agents.clear();
@@ -374,4 +407,35 @@ pub(super) fn put_text(buffer: &mut Buffer, x: u16, y: u16, width: u16, text: &s
 
 pub(super) fn display_width(text: &str) -> u16 {
     UnicodeWidthStr::width(text).min(u16::MAX as usize) as u16
+}
+
+#[cfg(test)]
+#[test]
+fn pane_gutters_clean_only_the_reserved_columns() {
+    let palette = Palette::terminal_light();
+    let area = Rect::new(0, 0, 90, 10);
+    let layout = ClientShellLayout {
+        sidebar: Rect::new(0, 0, 24, 10),
+        tab_bar: Rect::new(24, 0, 42, 1),
+        pane_surface: Rect::new(24, 1, 42, 9),
+        mobile_header: Rect::default(),
+    };
+    let mut buffer = Buffer::empty(area);
+    let old = Style::default().bg(palette.red).add_modifier(Modifier::REVERSED);
+    buffer.set_style(area, old);
+    buffer[(23, 4)].set_symbol("界").skip = true;
+    buffer[(66, 4)].set_symbol("│");
+    paint_pane_gutters(&mut buffer, &layout, &palette);
+    for y in 0..10 {
+        for x in [23, 66] {
+            let cell = &buffer[(x, y)];
+            assert_eq!(cell.symbol(), " ");
+            assert_eq!(cell.bg, palette.panel_bg);
+            assert!(!cell.skip);
+            assert!(cell.modifier.is_empty());
+        }
+        for x in [22, 24, 65, 67] {
+            assert_eq!(buffer[(x, y)].bg, palette.red);
+        }
+    }
 }

@@ -74,6 +74,21 @@ impl ApiClient {
         read_json_line(&mut reader)
     }
 
+    pub(crate) fn request_with_deadline(
+        &self,
+        request: &Request,
+        timeout: Duration,
+    ) -> Result<SuccessResponse, ApiClientError> {
+        let mut stream = self.connect()?;
+        write_request(&mut stream, request)?;
+        crate::ipc::set_local_stream_polling(&mut stream, true)?;
+        let mut reader = BufReader::new(DeadlineReader {
+            stream: &mut stream,
+            deadline: Instant::now() + timeout,
+        });
+        parse_response_value(read_json_line(&mut reader)?)
+    }
+
     pub fn status(&self) -> Result<crate::api::RuntimeStatus, ApiClientError> {
         self.read_status(None)
     }
@@ -94,16 +109,7 @@ impl ApiClient {
             method: Method::Ping(PingParams::default()),
         };
         let response = match timeout {
-            Some(timeout) => {
-                let mut stream = self.connect()?;
-                write_request(&mut stream, &request)?;
-                crate::ipc::set_local_stream_polling(&mut stream, true)?;
-                let mut reader = BufReader::new(DeadlineReader {
-                    stream: &mut stream,
-                    deadline: Instant::now() + timeout,
-                });
-                parse_response_value(read_json_line(&mut reader)?)?
-            }
+            Some(timeout) => self.request_with_deadline(&request, timeout)?,
             None => self.request(request)?,
         };
         match response.result {

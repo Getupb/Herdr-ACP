@@ -5,10 +5,15 @@ pub(super) fn merged_config_diagnostic(
     endpoint: Option<&str>,
 ) -> Option<String> {
     match (local, endpoint) {
-        (Some(local), Some(endpoint)) if local == endpoint => {
-            Some(format!("client + endpoint: {local}"))
-        }
-        (Some(local), Some(endpoint)) => Some(format!("client: {local}\nendpoint: {endpoint}")),
+        (Some(local), Some(endpoint)) if local == endpoint => Some(format!(
+            "{}: {local}",
+            crate::i18n::tr("client + endpoint", "客户端与端点")
+        )),
+        (Some(local), Some(endpoint)) => Some(format!(
+            "{}: {local}\n{}: {endpoint}",
+            crate::i18n::tr("client", "客户端"),
+            crate::i18n::tr("endpoint", "端点")
+        )),
         (Some(local), None) => Some(local.to_owned()),
         (None, Some(endpoint)) => Some(endpoint.to_owned()),
         (None, None) => None,
@@ -17,15 +22,18 @@ pub(super) fn merged_config_diagnostic(
 
 impl ClientShellState {
     pub(super) fn refresh_host_palette(&mut self) -> bool {
-        let effective = crate::app::client_palette_for_appearance(
+        let default = crate::app::client_palette_for_appearance(
             &self.config.theme_runtime,
             self.host_appearance,
-            &self.host_theme,
         );
+        let active = self.config.appearance.active();
+        let active_name = active.map(|theme| theme.id.as_str())
+            .unwrap_or(&self.config.theme_runtime.manual_name).to_owned();
+        let effective = active.map(|theme| theme.palette()).unwrap_or(default);
         let preview = if let Some(ClientShellOverlay::Settings(settings)) = self.overlay.as_mut() {
             settings
                 .original_theme_name
-                .clone_from(&self.config.theme_runtime.manual_name);
+                .clone_from(&active_name);
             settings.original_palette = effective.clone();
             settings.theme_preview.as_deref()
         } else {
@@ -33,8 +41,11 @@ impl ClientShellState {
         };
         let palette = if let Some(name) = preview {
             self.config.theme_name = name.to_owned();
-            crate::app::client_palette_for_theme(&self.config.theme_runtime, name, &self.host_theme)
+            self.config.appearance.theme(name).map(|theme| theme.palette()).unwrap_or_else(||
+                crate::app::client_palette_for_theme(&self.config.theme_runtime, name)
+            )
         } else {
+            self.config.theme_name = active_name;
             effective
         };
         if self.config.palette == palette {
@@ -133,6 +144,15 @@ impl ClientShellState {
 }
 
 impl ClientShellConfig {
+    pub(in crate::client) fn with_appearance(mut self) -> Self {
+        self.appearance = super::appearance::Appearance::load(&self.local_config_path.with_file_name("appearance.json"));
+        if let Some(theme) = self.appearance.active() {
+            self.theme_name = theme.id.clone();
+            self.palette = theme.palette();
+        }
+        self
+    }
+
     pub(crate) fn from_config(config: &Config) -> Self {
         let theme_runtime = crate::app::client_theme_runtime_from_config(config);
         Self {
@@ -158,6 +178,7 @@ impl ClientShellConfig {
             theme_name: theme_runtime.manual_name.clone(),
             theme_runtime,
             palette: crate::app::client_palette_from_config(config),
+            appearance: Default::default(),
             keybinds: config
                 .live_keybinds_with_diagnostics()
                 .map(|(keybinds, _diagnostics)| keybinds)
@@ -182,6 +203,7 @@ impl ClientShellConfig {
             preferences: preferences::ClientChromePreferences::default(),
             startup_config_diagnostic: None,
             startup_onboarding: false,
+            acp_profile: super::actions::acp_native_tabs_mode(),
         }
     }
 
@@ -412,6 +434,7 @@ impl ClientShellConfig {
         sidebar_collapsed: bool,
         tab_count: usize,
         sidebar_width: u16,
+        outputs_collapsed: bool,
     ) -> ClientShellLayout {
         if cols <= self.mobile_width_threshold {
             let header_height = rows.min(2);
@@ -437,7 +460,13 @@ impl ClientShellConfig {
             sidebar_width.clamp(min, max)
         }
         .min(cols.saturating_sub(1));
-        let main = Rect::new(sidebar_width, 0, cols.saturating_sub(sidebar_width), rows);
+        let available = cols.saturating_sub(sidebar_width);
+        let outputs = if super::actions::acp_native_tabs_mode() {
+            super::outputs::rail_width(available, rows, outputs_collapsed, (!sidebar_collapsed).then_some(sidebar_width))
+        } else {
+            0
+        };
+        let main = Rect::new(sidebar_width, 0, available - outputs, rows);
         let show_tab_bar = rows > 1 && !(self.hide_tab_bar_when_single_tab && tab_count == 1);
         let tab_height = u16::from(show_tab_bar);
         let (tab_bar, pane_surface) = match self.tab_bar_position {
@@ -483,7 +512,7 @@ impl ClientShellConfig {
             .unwrap_or(self.sidebar_width)
             .clamp(min_width, max_width);
         let surface = self
-            .layout(cols, rows, sidebar_collapsed, 0, sidebar_width)
+            .layout(cols, rows, sidebar_collapsed, 0, sidebar_width, false)
             .pane_surface;
         ClientSurfaceSize {
             cols: surface.width.max(1),

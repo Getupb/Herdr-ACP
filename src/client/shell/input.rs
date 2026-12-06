@@ -559,6 +559,11 @@ impl ClientShellState {
         {
             return true;
         }
+        if matches!(self.overlay.as_ref(), Some(ClientShellOverlay::Settings(settings))
+            if settings.appearance_editor.prompt.is_some() || (settings.acp_manage.edit.is_some() && settings.acp_manage.busy.is_none()))
+        {
+            return true;
+        }
         matches!(
             self.overlay.as_ref(),
             Some(ClientShellOverlay::Rename(_))
@@ -796,8 +801,8 @@ impl ClientShellState {
             self.push_endpoint_notice(
                 ClientEndpointNoticeKind::Rejected,
                 "navigate_endpoint_inactive",
-                "Confirm workspace first",
-                "Select an available workspace and press Enter before using workspace or pane actions",
+                crate::i18n::tr("Confirm workspace first", "请先确认工作区"),
+                crate::i18n::tr("Select an available workspace and press Enter before using workspace or pane actions", "选择可用的工作区并按 Enter，再使用工作区或窗格操作"),
             );
             outcome.repaint = true;
             return;

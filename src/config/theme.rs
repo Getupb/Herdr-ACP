@@ -1,56 +1,32 @@
 use serde::Deserialize;
 use tracing::warn;
 
-pub const THEME_NAMES: &[&str] = &[
-    "catppuccin",
-    "catppuccin-latte",
-    "terminal",
-    "tokyo-night",
-    "tokyo-night-day",
-    "dracula",
-    "nord",
-    "gruvbox",
-    "gruvbox-light",
-    "one-dark",
-    "one-light",
-    "solarized",
-    "solarized-light",
-    "kanagawa",
-    "kanagawa-lotus",
-    "rose-pine",
-    "rose-pine-dawn",
-    "vesper",
+pub(crate) const BUILT_IN_THEME_PRESETS: &[(&str, &str, &str)] = &[
+    ("terminal-dark", "Terminal Dark", "终端深色"),
+    ("terminal-light", "Terminal Light", "终端浅色"),
+    ("terminal-blue", "Terminal Blue", "终端蓝色"),
+    ("strawberry-impression", "Strawberry Impression", "草莓印象"),
+    ("orange-impression", "Orange Impression", "橙子印象"),
+    ("banana-impression", "Banana Impression", "香蕉印象"),
+    ("avocado-impression", "Avocado Impression", "牛油果印象"),
+    ("blueberry-impression", "Blueberry Impression", "蓝莓印象"),
+    ("grape-impression", "Grape Impression", "葡萄印象"),
 ];
 
+pub(crate) fn theme_names() -> impl Iterator<Item = &'static str> {
+    BUILT_IN_THEME_PRESETS.iter().map(|&(id, _, _)| id)
+}
+
 pub(crate) fn canonical_theme_name(name: &str) -> Option<&'static str> {
-    match name.to_lowercase().replace([' ', '_'], "-").as_str() {
-        "catppuccin" | "catppuccin-mocha" => Some("catppuccin"),
-        "catppuccin-latte" | "latte" | "light" => Some("catppuccin-latte"),
-        "terminal" => Some("terminal"),
-        "tokyo-night" | "tokyonight" => Some("tokyo-night"),
-        "tokyo-night-day" | "tokyo-day" | "tokyonight-day" => Some("tokyo-night-day"),
-        "dracula" => Some("dracula"),
-        "nord" => Some("nord"),
-        "gruvbox" | "gruvbox-dark" => Some("gruvbox"),
-        "gruvbox-light" => Some("gruvbox-light"),
-        "one-dark" | "onedark" => Some("one-dark"),
-        "one-light" | "onelight" => Some("one-light"),
-        "solarized" | "solarized-dark" => Some("solarized"),
-        "solarized-light" => Some("solarized-light"),
-        "kanagawa" => Some("kanagawa"),
-        "kanagawa-lotus" | "lotus" => Some("kanagawa-lotus"),
-        "rose-pine" | "rosepine" => Some("rose-pine"),
-        "rose-pine-dawn" | "rosepine-dawn" | "dawn" => Some("rose-pine-dawn"),
-        "vesper" => Some("vesper"),
-        _ => None,
-    }
+    let normalized = name.to_lowercase().replace([' ', '_'], "-");
+    theme_names().find(|id| *id == normalized)
 }
 
 /// Theme configuration: pick a built-in or override individual tokens.
 ///
 /// ```toml
 /// [theme]
-/// name = "tokyo-night"  # built-in: catppuccin, terminal, dracula, nord, etc.
+/// name = "terminal-blue"
 ///
 /// [theme.custom]        # override individual tokens on top of the base
 /// accent = "#f5c2e7"
@@ -59,7 +35,7 @@ pub(crate) fn canonical_theme_name(name: &str) -> Option<&'static str> {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct ThemeConfig {
-    /// Built-in theme name. Default: "catppuccin".
+    /// Built-in theme name. Default: "terminal-dark".
     pub name: Option<String>,
     /// Follow host terminal light/dark appearance and switch between theme names.
     pub auto_switch: bool,
@@ -73,14 +49,14 @@ pub struct ThemeConfig {
 
 impl ThemeConfig {
     pub(crate) fn diagnostics(&self) -> Vec<String> {
-        let valid = THEME_NAMES.join(", ");
+        let valid = theme_names().collect::<Vec<_>>().join(", ");
         [
-            ("theme.name", self.name.as_deref(), "catppuccin"),
-            ("theme.dark_name", self.dark_name.as_deref(), "catppuccin"),
+            ("theme.name", self.name.as_deref(), "terminal-dark"),
+            ("theme.dark_name", self.dark_name.as_deref(), "terminal-dark"),
             (
                 "theme.light_name",
                 self.light_name.as_deref(),
-                "catppuccin-latte",
+                "terminal-light",
             ),
         ]
         .into_iter()
@@ -227,10 +203,10 @@ mod tests {
     fn theme_name_parses() {
         let toml = r#"
 [theme]
-name = "dracula"
+name = "terminal-blue"
 "#;
         let config: Config = toml::from_str(toml).unwrap();
-        assert_eq!(config.theme.name.as_deref(), Some("dracula"));
+        assert_eq!(config.theme.name.as_deref(), Some("terminal-blue"));
     }
 
     #[test]
@@ -238,25 +214,25 @@ name = "dracula"
         let config: Config = toml::from_str(
             r#"
 [theme]
-name = "catppucin"
-dark_name = "tokio-night"
-light_name = "lattee"
+name = "missing-theme"
+dark_name = "missing-dark"
+light_name = "missing-light"
 "#,
         )
         .unwrap();
 
         let diagnostics = config.theme.diagnostics();
         assert_eq!(diagnostics.len(), 3);
-        assert!(diagnostics[0].contains("theme.name = \"catppucin\""));
-        assert!(diagnostics[0].contains("using \"catppuccin\""));
-        assert!(diagnostics[1].contains("theme.dark_name = \"tokio-night\""));
-        assert!(diagnostics[2].contains("theme.light_name = \"lattee\""));
-        assert!(diagnostics[2].contains("using \"catppuccin-latte\""));
+        assert!(diagnostics[0].contains("theme.name = \"missing-theme\""));
+        assert!(diagnostics[0].contains("using \"terminal-dark\""));
+        assert!(diagnostics[1].contains("theme.dark_name = \"missing-dark\""));
+        assert!(diagnostics[2].contains("theme.light_name = \"missing-light\""));
+        assert!(diagnostics[2].contains("using \"terminal-light\""));
     }
 
     #[test]
     fn theme_name_aliases_are_valid() {
-        for name in ["catppuccin-mocha", "tokyonight", "gruvbox-dark", "dawn"] {
+        for name in ["Terminal Dark", "terminal_light", "GRAPE-IMPRESSION"] {
             assert!(canonical_theme_name(name).is_some(), "alias: {name}");
         }
     }
@@ -274,16 +250,16 @@ light_name = "lattee"
     fn theme_auto_switch_fields_parse() {
         let toml = r#"
 [theme]
-name = "catppuccin"
+name = "terminal-dark"
 auto_switch = true
-dark_name = "tokyo-night"
-light_name = "catppuccin-latte"
+dark_name = "terminal-blue"
+light_name = "terminal-light"
 "#;
         let config: Config = toml::from_str(toml).unwrap();
-        assert_eq!(config.theme.name.as_deref(), Some("catppuccin"));
+        assert_eq!(config.theme.name.as_deref(), Some("terminal-dark"));
         assert!(config.theme.auto_switch);
-        assert_eq!(config.theme.dark_name.as_deref(), Some("tokyo-night"));
-        assert_eq!(config.theme.light_name.as_deref(), Some("catppuccin-latte"));
+        assert_eq!(config.theme.dark_name.as_deref(), Some("terminal-blue"));
+        assert_eq!(config.theme.light_name.as_deref(), Some("terminal-light"));
     }
 
     #[test]

@@ -582,7 +582,7 @@ fn config_check_reports_unknown_theme_names() {
     fs::create_dir_all(&config_dir).unwrap();
     fs::write(
         config_dir.join("config.toml"),
-        "[theme]\nname = \"catppucin\"\n",
+        "[theme]\nname = \"missing-theme\"\n",
     )
     .unwrap();
 
@@ -592,10 +592,10 @@ fn config_check_reports_unknown_theme_names() {
     let stdout = String::from_utf8_lossy(&checked.stdout);
     assert!(stdout.contains("config: issues found"), "{stdout}");
     assert!(
-        stdout.contains("unknown theme name theme.name = \"catppucin\"; using \"catppuccin\""),
+        stdout.contains("unknown theme name theme.name = \"missing-theme\"; using \"terminal-dark\""),
         "{stdout}"
     );
-    assert!(stdout.contains("valid themes: catppuccin"), "{stdout}");
+    assert!(stdout.contains("valid themes: terminal-dark"), "{stdout}");
 
     cleanup_test_base(&base);
 }

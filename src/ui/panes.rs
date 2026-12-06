@@ -511,13 +511,37 @@ pub(super) fn render_panes(
             .and_then(|terminal| terminal.restore_error.as_deref())
         {
             frame.render_widget(
-                Paragraph::new(reason).wrap(Wrap { trim: false }),
+                Paragraph::new(pane_restore_message(reason, crate::i18n::is_zh()))
+                    .wrap(Wrap { trim: false }),
                 info.inner_rect,
             );
         }
     }
 
     render_pane_borders(app, ws, pane_infos, split_borders, frame);
+}
+
+/// Translate only Herdr's own restoration diagnostics. The saved OS error
+/// and any unknown message are deliberately kept verbatim.
+fn pane_restore_message(reason: &str, zh: bool) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    if !zh {
+        return Cow::Borrowed(reason);
+    }
+    if reason == "Saved directory is unavailable. Restore the directory and restart this session." {
+        return Cow::Borrowed("无法访问已保存的目录。请先恢复目录，再重新启动此会话。");
+    }
+    if let Some(detail) = reason
+        .strip_prefix("Could not start the saved shell: ")
+        .and_then(|tail| {
+            tail.strip_suffix(". Fix the shell configuration and restart this session.")
+        })
+    {
+        return Cow::Owned(format!(
+            "无法启动已保存的 Shell：{detail}。请检查 Shell 配置，再重新启动此会话。"
+        ));
+    }
+    Cow::Borrowed(reason)
 }
 
 pub(crate) fn popup_pane_rects(app: &AppState, area: Rect) -> Option<(Rect, Rect)> {
@@ -953,6 +977,19 @@ mod tests {
         frame: &mut Frame,
     ) {
         render_pane_borders(app, ws, &app.view.pane_infos, split_borders, frame);
+    }
+
+    #[test]
+    fn restore_message_keeps_raw_os_error_and_unknown_messages() {
+        let os_error = "C:\\work: Access denied (os error 5)";
+        let message = format!("Could not start the saved shell: {os_error}. Fix the shell configuration and restart this session.");
+        assert_eq!(pane_restore_message(&message, false), message);
+        assert!(pane_restore_message(&message, true).contains(os_error));
+        assert!(pane_restore_message(&message, true).starts_with("无法启动"));
+        assert_eq!(
+            pane_restore_message("custom message", true),
+            "custom message"
+        );
     }
 
     #[test]
@@ -1514,7 +1551,7 @@ mod tests {
 
     #[test]
     fn selection_highlight_uses_one_uniform_style() {
-        let palette = Palette::catppuccin();
+        let palette = Palette::terminal_dark();
         let host_theme = crate::terminal_theme::TerminalTheme {
             foreground: None,
             background: Some(crate::terminal_theme::RgbColor {
@@ -1580,7 +1617,7 @@ mod tests {
     #[test]
     fn automatic_selection_background_uses_host_background() {
         let bg = automatic_selection_bg(
-            &Palette::terminal(),
+            &Palette::terminal_dark(),
             crate::terminal_theme::TerminalTheme {
                 foreground: Some(crate::terminal_theme::RgbColor {
                     r: 230,
@@ -1609,7 +1646,7 @@ mod tests {
             ((26, 27, 38), (90, 91, 99), (255, 255, 255)),
             ((45, 53, 59), (104, 110, 114), (255, 255, 255)),
         ] {
-            let mut palette = Palette::catppuccin();
+            let mut palette = Palette::terminal_dark();
             let (r, g, b) = background;
             palette.panel_bg = Color::Rgb(r, g, b);
             let expected = Style::reset()
@@ -1622,7 +1659,7 @@ mod tests {
             );
             assert_eq!(
                 automatic_selection_style(
-                    &Palette::terminal(),
+                    &Palette { panel_bg: Color::Reset, ..Palette::terminal_dark() },
                     crate::terminal_theme::TerminalTheme {
                         background: Some(crate::terminal_theme::RgbColor { r, g, b }),
                         ..Default::default()
@@ -1635,7 +1672,7 @@ mod tests {
 
     #[test]
     fn automatic_selection_preserves_symbolic_palette_fallbacks() {
-        let mut palette = Palette::terminal();
+        let mut palette = Palette { panel_bg: Color::Reset, surface_dim: Color::DarkGray, ..Palette::terminal_dark() };
         assert_eq!(
             automatic_selection_style(&palette, Default::default()),
             Style::reset().fg(Color::White).bg(Color::DarkGray)

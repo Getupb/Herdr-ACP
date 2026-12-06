@@ -24,6 +24,10 @@ pub(crate) struct OverlayRender {
     pub(crate) settings_popup: Rect,
     pub(crate) settings_tabs: Vec<(Rect, ClientSettingsSection)>,
     pub(crate) settings_choices: Vec<(Rect, usize)>,
+    pub(in crate::client::shell) appearance_actions: Vec<(Rect, crate::client::shell::appearance::Action)>,
+    pub(crate) acp_tab_rows: Vec<(Rect, usize)>,
+    pub(crate) acp_control_rows: Vec<(Rect, usize)>,
+    pub(crate) acp_actions: Vec<(Rect, AcpUiAction)>,
     pub(crate) product_announcement_scrollbar: Rect,
     pub(crate) product_announcement_scroll_metrics: Option<crate::pane::ScrollMetrics>,
     pub(crate) product_announcement_max_scroll: usize,
@@ -70,6 +74,8 @@ pub(crate) fn render_client_overlay(
         ClientShellOverlay::Settings(v) => {
             settings_overlay::render_settings_overlay(b, v, s.integration_updates_available, p)
         }
+        ClientShellOverlay::AcpTabPicker(v) => render_acp_tab_picker(b, v, p),
+        ClientShellOverlay::AcpTabControls(v) => render_acp_tab_controls(b, v, p),
         ClientShellOverlay::WorktreeCreate(v) => {
             worktree_overlays::render_worktree_create_overlay(b, v, p)
         }
@@ -107,13 +113,12 @@ pub(crate) fn render_global_menu(
     let height = (items.len() as u16)
         .saturating_add(2)
         .min(screen.height.max(1));
-    let x = launcher
-        .right()
-        .saturating_sub(width)
-        .min(screen.right().saturating_sub(width));
+    let x = launcher.x.clamp(screen.x, screen.right().saturating_sub(width).max(screen.x));
     let y = launcher.y.saturating_sub(height).max(screen.y);
     let rect = Rect::new(x, y, width, height);
-    let inner = panel(buffer, rect, palette.accent, palette.panel_bg)?;
+    let modal_palette = chrome_modal_palette(palette);
+    let palette = &modal_palette;
+    let inner = chrome_card(buffer, rect, palette.panel_bg)?;
     let mut rows = Vec::new();
     for (index, (label, action)) in items.iter().enumerate() {
         let row_y = inner.y.saturating_add(index as u16);
@@ -190,7 +195,9 @@ pub(crate) fn render_context_menu(
             .saturating_add(screen.height.saturating_sub(height)),
     );
     let rect = Rect::new(x, y, width, height);
-    let inner = panel(buffer, rect, palette.accent, palette.panel_bg)?;
+    let modal_palette = chrome_modal_palette(palette);
+    let palette = &modal_palette;
+    let inner = chrome_card(buffer, rect, palette.panel_bg)?;
     let mut rows = Vec::new();
     for (index, item) in items.iter().enumerate() {
         let row_y = inner.y.saturating_add(index as u16);
@@ -218,49 +225,175 @@ pub(crate) fn render_context_menu(
     })
 }
 
-fn panel(
-    b: &mut Buffer,
-    a: Rect,
-    c: ratatui::style::Color,
-    bg: ratatui::style::Color,
-) -> Option<Rect> {
-    if a.width < 2 || a.height < 2 {
-        return None;
+
+/// Chrome menus and settings are opaque cards rather than font-drawn frames.
+pub(in crate::client::shell) fn chrome_modal_palette(base: &Palette) -> Palette {
+    use ratatui::style::Color::Rgb;
+    let mut card = base.clone();
+    if base.has_light_background() {
+        card.panel_bg = Rgb(211, 224, 244);
+        card.text = Rgb(22, 36, 58);
+        card.overlay1 = Rgb(54, 70, 96);
+        card.overlay0 = Rgb(62, 78, 103);
+        card.surface0 = Rgb(186, 203, 230);
+        card.surface1 = Rgb(177, 195, 222);
+    } else {
+        card.panel_bg = Rgb(44, 57, 81);
+        card.text = Rgb(240, 245, 254);
+        card.overlay1 = Rgb(193, 206, 229);
+        card.overlay0 = Rgb(177, 192, 218);
+        card.surface0 = Rgb(66, 83, 113);
+        card.surface1 = Rgb(76, 94, 124);
     }
-    let background = Style::default().bg(bg).remove_modifier(Modifier::DIM);
-    let border = Style::default().fg(c).bg(bg).remove_modifier(Modifier::DIM);
+    card
+}
+
+fn chrome_card(b: &mut Buffer, a: Rect, bg: ratatui::style::Color) -> Option<Rect> {
+    let inner = panel_inner(a)?;
+    clear_panel(b, a, bg);
+    Some(inner)
+}
+
+fn panel_inner(a: Rect) -> Option<Rect> {
+    (a.width >= 2 && a.height >= 2).then(|| {
+        Rect::new(a.x + 1, a.y + 1, a.width - 2, a.height - 2)
+    })
+}
+
+fn panel(b: &mut Buffer, a: Rect, c: ratatui::style::Color, bg: ratatui::style::Color) -> Option<Rect> {
+    let inner = panel_inner(a)?;
+    clear_panel(b, a, bg);
+    let border = Style::default().fg(c).bg(bg);
+    let right = a.right() - 1;
+    let bottom = a.bottom() - 1;
+    for x in a.x..=right {
+        b[(x, a.y)]
+            .set_symbol(if x == a.x { "┌" } else if x == right { "┐" } else { "─" })
+            .set_style(border);
+        b[(x, bottom)]
+            .set_symbol(if x == a.x { "└" } else if x == right { "┘" } else { "─" })
+            .set_style(border);
+    }
+    for y in a.y + 1..bottom {
+        b[(a.x, y)].set_symbol("│").set_style(border);
+        b[(right, y)].set_symbol("│").set_style(border);
+    }
+    Some(inner)
+}
+
+fn clear_panel(b: &mut Buffer, a: Rect, bg: ratatui::style::Color) {
+    let background = Style::default().bg(bg);
+    // A covered cell must not inherit a wide-glyph skip flag, reverse video,
+    // bold, or dim from the console or sidebar it is painted on top of.
     for y in a.y..a.bottom() {
+        if a.x > b.area.x && b[(a.x-1,y)].symbol().width() > 1 {
+            let outside = &mut b[(a.x-1,y)];
+            outside.set_symbol(" ");
+            outside.skip = false;
+        }
+        if a.right() < b.area.right() && b[(a.right()-1,y)].symbol().width() > 1 {
+            let outside = &mut b[(a.right(),y)];
+            outside.set_symbol(" ");
+            outside.skip = false;
+        }
         for x in a.x..a.right() {
-            b[(x, y)].set_symbol(" ").set_style(background);
+            let cell=&mut b[(x,y)];
+            cell.reset();
+            cell.set_style(background);
         }
     }
-    for x in a.x..a.right() {
-        b[(x, a.y)]
-            .set_symbol(if x == a.x {
-                "┌"
-            } else if x + 1 == a.right() {
-                "┐"
-            } else {
-                "─"
-            })
-            .set_style(border);
-        let y = a.bottom() - 1;
-        b[(x, y)]
-            .set_symbol(if x == a.x {
-                "└"
-            } else if x + 1 == a.right() {
-                "┘"
-            } else {
-                "─"
-            })
-            .set_style(border);
-    }
-    for y in a.y + 1..a.bottom() - 1 {
-        b[(a.x, y)].set_symbol("│").set_style(border);
-        b[(a.right() - 1, y)].set_symbol("│").set_style(border);
-    }
-    Some(Rect::new(a.x + 1, a.y + 1, a.width - 2, a.height - 2))
 }
+
+#[cfg(test)]
+mod chrome_card_tests {
+    use super::*;
+    use ratatui::style::Color;
+
+    #[test]
+    fn card_paints_opaque_padding_and_resets_previous_styles() {
+        let area = Rect::new(4, 2, 18, 8);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 40, 18));
+        buffer[(3, 5)].set_symbol("中");
+        buffer[(4, 5)].set_symbol("●").skip = true;
+        buffer[(4, 5)].set_style(Style::default().add_modifier(Modifier::DIM | Modifier::REVERSED));
+        assert_eq!(chrome_card(&mut buffer, area, Color::Blue), Some(Rect::new(5, 3, 16, 6)));
+        assert_eq!(buffer[(3, 5)].symbol(), " ");
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                let cell = &buffer[(x, y)];
+                assert_eq!(cell.symbol(), " ");
+                assert_eq!(cell.bg, Color::Blue);
+                assert!(cell.modifier.is_empty());
+                assert!(!cell.skip);
+            }
+        }
+    }
+
+    #[test]
+    fn workspace_tab_and_pane_menus_use_opaque_borderless_cards() {
+        let cases = [
+            ClientContextMenuTarget::Workspace {
+                workspace_id: "work".into(), is_git: true, is_linked_worktree: false,
+                has_worktree_children: false, close_group: false, collapsed: false,
+            },
+            ClientContextMenuTarget::Tab { tab_id: "tab".into(), workspace_id: "work".into() },
+            ClientContextMenuTarget::Pane {
+                pane_id: "pane".into(), workspace_id: "work".into(), source_pane_id: None,
+                has_manual_label: false, right_click_passthrough: false,
+            },
+        ];
+        for target in cases {
+            let menu = ClientContextMenuOverlay { target, x: 9, y: 2, highlighted: 0 };
+            let palette = Palette::terminal_dark();
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 110, 30));
+            let popup = render_context_menu(&mut buffer, &menu, &palette).unwrap();
+            let card = chrome_modal_palette(&palette);
+            assert_eq!(popup.menu_rows.len(), menu.items().len());
+            for x in popup.area.x..popup.area.right() {
+                let cell = &buffer[(x, popup.area.y)];
+                assert_eq!(cell.symbol(), " ");
+                assert_eq!(cell.bg, card.panel_bg);
+            }
+            let selected = popup.menu_rows[0].0;
+            assert_eq!(buffer[(selected.x, selected.y)].bg, palette.accent);
+        }
+    }
+
+    #[test]
+    fn settings_and_shortcut_cards_have_exact_horizontal_symmetry() {
+        for width in [50, 75, 76, 77, 80, 101, 120, 121] {
+            let viewport = Rect::new(0, 0, width, 30);
+            let card = settings_card_area(viewport).unwrap();
+            assert_eq!(card.x, viewport.right() - card.right());
+            assert_eq!(card.height, 22);
+        }
+    }
+
+    #[test]
+    fn card_text_is_readable_in_both_appearances() {
+        use crate::terminal_theme::RgbColor;
+        let rgb = |color| match color {
+            Color::Rgb(r, g, b) => RgbColor { r, g, b },
+            _ => panic!("expected RGB for card text or background"),
+        };
+        for base in [Palette::terminal_dark(), Palette::terminal_light(), Palette::terminal_blue()] {
+            let card = chrome_modal_palette(&base);
+            assert_ne!(card.panel_bg, base.panel_bg);
+            assert_eq!(card.accent, base.accent);
+            for text in [card.text, card.overlay1, card.overlay0] {
+                assert!(rgb(text).contrast_ratio(rgb(card.panel_bg)) >= 4.5);
+            }
+        }
+    }
+}
+
+// Both cards use the complete viewport, independently of sidebar widths.
+fn settings_card_area(viewport: Rect) -> Option<Rect> {
+    let width = 76.min(viewport.width.saturating_sub(4));
+    let centered_width = width.saturating_sub((viewport.width - width) % 2);
+    popup(viewport, centered_width, 22)
+}
+
 fn popup(a: Rect, w: u16, h: u16) -> Option<Rect> {
     popup_with_width_cap(a, w, h, 4)
 }
@@ -299,6 +432,73 @@ fn row(i: Rect, ws: &[u16], gap: u16, off: u16) -> Vec<Rect> {
         })
         .collect()
 }
+
+fn render_acp_tab_picker(
+    buffer: &mut Buffer,
+    picker: &ClientAcpTabPicker,
+    palette: &Palette,
+) -> Option<OverlayRender> {
+    use crate::i18n::tr;
+
+    let desired = picker.choices.len().saturating_add(5).clamp(7, 20) as u16;
+    let outer = popup(buffer.area, 56, desired)?;
+    let inner = panel(buffer, outer, palette.accent, palette.panel_bg)?;
+    let title_style = Style::default().fg(palette.text).add_modifier(Modifier::BOLD);
+    let hint_style = Style::default().fg(palette.overlay0);
+    put_text(buffer, inner.x + 1, inner.y, inner.width.saturating_sub(2),
+        tr("New tab · Choose an agent", "新建标签页 · 选择智能体"), title_style);
+    let desc = if picker.loading.is_some() {
+        tr("Loading local ACP agents…", "正在读取本机 ACP 智能体…")
+    } else if let Some(error) = picker.error.as_deref() {
+        error
+    } else if picker.choices.len() == 1 {
+        tr("No usable ACP agents; configure one in Settings.", "没有可用的 ACP 智能体，请在设置里配置。")
+    } else {
+        tr("This choice applies only to this tab.", "选择只对这个标签页生效。")
+    };
+    if inner.height >= 3 {
+        put_text(buffer, inner.x + 1, inner.y + 1, inner.width.saturating_sub(2), desc, hint_style);
+    }
+    let first_row = inner.y + if inner.height >= 3 { 2 } else { 1 };
+    let has_footer = inner.height >= 4;
+    let end_row = inner.bottom().saturating_sub(u16::from(has_footer));
+    let capacity = usize::from(end_row.saturating_sub(first_row));
+    let selected = picker.selected.min(picker.choices.len().saturating_sub(1));
+    let start = selected.saturating_add(1).saturating_sub(capacity);
+    let mut rows = Vec::new();
+    for (index, choice) in picker.choices.iter().enumerate().skip(start).take(capacity) {
+        let y = first_row + (index - start) as u16;
+        let rect = Rect::new(inner.x, y, inner.width, 1);
+        let style = if index == selected {
+            Style::default().fg(palette.accent_foreground()).bg(palette.accent)
+        } else {
+            Style::default().fg(palette.text).bg(palette.panel_bg)
+        };
+        buffer.set_style(rect, style);
+        let badge = if choice.is_main { tr("  [main]", "  [主智能体]") } else { "" };
+        let label = format!("{}{}", choice.label, badge);
+        put_text(buffer, rect.x + 1, rect.y, rect.width.saturating_sub(2), &label, style);
+        rows.push((rect, index));
+    }
+    let mut cancel = Rect::default();
+    if has_footer {
+        let footer = end_row;
+        let label = tr("Esc cancel", "Esc 取消");
+        let cwidth = display_width(label).min(inner.width);
+        let gap = if inner.width.saturating_sub(cwidth) > 3 { 2 } else { 0 };
+        cancel = Rect::new(inner.right().saturating_sub(cwidth), footer, cwidth, 1);
+        put_text(buffer, cancel.x, cancel.y, cancel.width, label, hint_style);
+        let help = tr("↑↓ Choose  Enter open  S shell", "↑↓ 选择  Enter 打开  S 普通终端");
+        put_text(buffer, inner.x + 1, footer, inner.width.saturating_sub(cwidth + gap + 1), help, hint_style);
+    }
+    Some(OverlayRender {
+        area: outer,
+        acp_tab_rows: rows,
+        cancel,
+        ..OverlayRender::default()
+    })
+}
+
 fn render_release_notes_overlay(
     b: &mut Buffer,
     notes: &crate::app::state::ReleaseNotesState,
@@ -348,9 +548,9 @@ fn render_release_notes_overlay(
         subtitle_area.y,
         subtitle_area.width,
         if notes.preview {
-            "update ready"
+            crate::i18n::tr("update ready", "更新已就绪")
         } else {
-            "what's new in this release"
+            crate::i18n::tr("what's new in this release", "本次更新内容")
         },
         base.fg(p.overlay1),
     );
@@ -363,7 +563,7 @@ fn render_release_notes_overlay(
     button(
         b,
         close,
-        " esc close ",
+        crate::i18n::tr(" esc close ", " Esc 关闭 "),
         Style::default()
             .fg(p.accent_foreground())
             .bg(p.accent)
@@ -392,11 +592,14 @@ fn render_release_notes_overlay(
 
     if let Some(footer_area) = stack.footer {
         let footer_line = ratatui::text::Line::from(vec![
-            ratatui::text::Span::styled(" scroll ", base.fg(p.overlay0)),
-            ratatui::text::Span::styled("wheel ↑↓", base.fg(p.text)),
+            ratatui::text::Span::styled(crate::i18n::tr(" scroll ", " 滚动 "), base.fg(p.overlay0)),
+            ratatui::text::Span::styled(crate::i18n::tr("wheel ↑↓", "滚轮 ↑↓"), base.fg(p.text)),
             ratatui::text::Span::styled("  ·  ", base.fg(p.overlay0)),
-            ratatui::text::Span::styled("close", base.fg(p.overlay0)),
-            ratatui::text::Span::styled(" esc / enter ", base.fg(p.text)),
+            ratatui::text::Span::styled(crate::i18n::tr("close", "关闭"), base.fg(p.overlay0)),
+            ratatui::text::Span::styled(
+                crate::i18n::tr(" esc / enter ", " Esc / Enter "),
+                base.fg(p.text),
+            ),
         ]);
         ratatui::widgets::Widget::render(
             ratatui::widgets::Paragraph::new(footer_line),
@@ -458,9 +661,9 @@ fn render_product_announcement_overlay(
         base.fg(p.text).add_modifier(Modifier::BOLD),
     );
     let subtitle = if announcement.preview {
-        "product announcement preview"
+        crate::i18n::tr("product announcement preview", "产品公告预览")
     } else {
-        "product announcement"
+        crate::i18n::tr("product announcement", "产品公告")
     };
     put_text(
         b,
@@ -479,7 +682,7 @@ fn render_product_announcement_overlay(
     button(
         b,
         close,
-        " esc close ",
+        crate::i18n::tr(" esc close ", " Esc 关闭 "),
         Style::default()
             .fg(p.accent_foreground())
             .bg(p.accent)
@@ -508,11 +711,14 @@ fn render_product_announcement_overlay(
 
     if let Some(footer_area) = stack.footer {
         let footer_line = ratatui::text::Line::from(vec![
-            ratatui::text::Span::styled(" scroll ", base.fg(p.overlay0)),
-            ratatui::text::Span::styled("wheel ↑↓", base.fg(p.text)),
+            ratatui::text::Span::styled(crate::i18n::tr(" scroll ", " 滚动 "), base.fg(p.overlay0)),
+            ratatui::text::Span::styled(crate::i18n::tr("wheel ↑↓", "滚轮 ↑↓"), base.fg(p.text)),
             ratatui::text::Span::styled("  ·  ", base.fg(p.overlay0)),
-            ratatui::text::Span::styled("close", base.fg(p.overlay0)),
-            ratatui::text::Span::styled(" esc / enter ", base.fg(p.text)),
+            ratatui::text::Span::styled(crate::i18n::tr("close", "关闭"), base.fg(p.overlay0)),
+            ratatui::text::Span::styled(
+                crate::i18n::tr(" esc / enter ", " Esc / Enter "),
+                base.fg(p.text),
+            ),
         ]);
         ratatui::widgets::Widget::render(
             ratatui::widgets::Paragraph::new(footer_line),
@@ -539,9 +745,9 @@ fn render_onboarding_overlay(
     let prefix = k.primary_prefix_label();
     let hint_width = display_width("  ")
         + display_width(&prefix)
-        + display_width(crate::ui::ONBOARDING_PREFIX_SUFFIX)
+        + display_width(crate::ui::onboarding_prefix_suffix())
         + display_width(crate::ui::ONBOARDING_HELP_LABEL)
-        + display_width(crate::ui::ONBOARDING_HELP_SUFFIX);
+        + display_width(crate::ui::onboarding_help_suffix());
     let outer = popup_with_width_cap(b.area, (hint_width + 5).max(64), 16, 3)?;
     let inner = panel(b, outer, p.accent, p.panel_bg)?;
     if inner.height < 11 {
@@ -572,12 +778,12 @@ fn render_onboarding_overlay(
         stack.header.x,
         stack.header.y.saturating_add(1),
         stack.header.width,
-        crate::ui::ONBOARDING_SUBTITLE,
+        crate::ui::onboarding_subtitle(),
         muted,
     );
 
     let content = stack.content;
-    for (offset, line) in crate::ui::ONBOARDING_DESCRIPTION.iter().enumerate() {
+    for (offset, line) in crate::ui::onboarding_description().iter().enumerate() {
         put_text(
             b,
             content.x,
@@ -593,9 +799,9 @@ fn render_onboarding_overlay(
     for (value, style) in [
         ("  ", base),
         (prefix.as_str(), accent),
-        (crate::ui::ONBOARDING_PREFIX_SUFFIX, text),
+        (crate::ui::onboarding_prefix_suffix(), text),
         (crate::ui::ONBOARDING_HELP_LABEL, accent),
-        (crate::ui::ONBOARDING_HELP_SUFFIX, text),
+        (crate::ui::onboarding_help_suffix(), text),
     ] {
         let width = display_width(value);
         put_text(
@@ -613,7 +819,7 @@ fn render_onboarding_overlay(
         content.x,
         content.y.saturating_add(5),
         content.width,
-        crate::ui::ONBOARDING_NEXT,
+        if super::actions::acp_native_tabs_mode() { "  1. 选择语言 / Choose language → CLI → ACP" } else { crate::ui::onboarding_next() },
         text,
     );
 
@@ -621,7 +827,7 @@ fn render_onboarding_overlay(
     button(
         b,
         primary,
-        " ↵ continue ",
+        crate::i18n::tr(" ↵ continue ", " ↵ 继续 "),
         Style::default()
             .fg(p.accent_foreground())
             .bg(p.accent)
@@ -668,7 +874,7 @@ fn render_rename_overlay(
     button(
         b,
         *save,
-        " ↵ save ",
+        crate::i18n::tr(" ↵ save ", " ↵ 保存 "),
         Style::default()
             .fg(p.accent_foreground())
             .bg(p.accent)
@@ -678,8 +884,8 @@ fn render_rename_overlay(
         .fg(p.text)
         .bg(p.surface0)
         .add_modifier(Modifier::BOLD);
-    button(b, *clear, " ^c clear ", n);
-    button(b, *cancel, " esc cancel ", n);
+    button(b, *clear, crate::i18n::tr(" ^c clear ", " ^C 清空 "), n);
+    button(b, *cancel, crate::i18n::tr(" esc cancel ", " Esc 取消 "), n);
     Some(OverlayRender {
         area: q,
         primary: *save,
@@ -721,7 +927,7 @@ fn render_navigator_overlay(
         q.x + 2,
         q.y,
         q.width.saturating_sub(4),
-        " Go to ",
+        crate::i18n::tr(" Go to ", " 跳转到 "),
         Style::default().fg(p.accent).bg(p.panel_bg),
     );
     let rows = super::aggregate_navigation::navigator_rows(endpoints, active_endpoint_id, n);
@@ -731,14 +937,14 @@ fn render_navigator_overlay(
         format!(
             " / {}",
             match f {
-                ClientNavigatorFilter::Blocked => "blocked",
-                ClientNavigatorFilter::Working => "working",
-                ClientNavigatorFilter::Idle => "idle",
-                ClientNavigatorFilter::Done => "done",
+                ClientNavigatorFilter::Blocked => crate::i18n::tr("blocked", "受阻"),
+                ClientNavigatorFilter::Working => crate::i18n::tr("working", "进行中"),
+                ClientNavigatorFilter::Idle => crate::i18n::tr("idle", "空闲"),
+                ClientNavigatorFilter::Done => crate::i18n::tr("done", "已完成"),
             }
         )
     } else if n.query.is_empty() {
-        " / search agents and terminals".to_owned()
+        crate::i18n::tr(" / search agents and terminals", " / 搜索智能体和终端").to_owned()
     } else {
         format!(" / {}", n.query)
     };
@@ -749,9 +955,9 @@ fn render_navigator_overlay(
     let count = format!(
         "{terminal_count} {}",
         if terminal_count == 1 {
-            "terminal"
+            crate::i18n::tr("terminal", "终端")
         } else {
-            "terminals"
+            crate::i18n::tr("terminals", "终端")
         }
     );
     put_text(
@@ -817,7 +1023,10 @@ fn render_navigator_overlay(
             body.x,
             body.y,
             body.width,
-            " No matching agents or terminals",
+            crate::i18n::tr(
+                " No matching agents or terminals",
+                " 没有匹配的智能体或终端",
+            ),
             Style::default().fg(p.overlay0).bg(p.panel_bg),
         );
     }
@@ -937,7 +1146,9 @@ fn render_navigator_overlay(
                     rect.right() - columns + 1,
                     rect.y,
                     11,
-                    r.agent.as_deref().unwrap_or("terminal"),
+                    r.agent
+                        .as_deref()
+                        .unwrap_or(crate::i18n::tr("terminal", "终端")),
                     meta_style,
                 );
             }
@@ -948,9 +1159,9 @@ fn render_navigator_overlay(
                     rect.y,
                     11,
                     if r.agent.is_some() {
-                        status_text(status)
+                        localized_status_text(status)
                     } else {
-                        "shell"
+                        crate::i18n::tr("shell", "命令行")
                     },
                     meta_style,
                 );
@@ -1021,9 +1232,12 @@ fn render_navigator_overlay(
         i.bottom() - 1,
         i.width,
         if n.search_focused {
-            " search type · move ↑↓/ctrl+n/p · open enter · back esc"
+            crate::i18n::tr(
+                " search type · move ↑↓/ctrl+n/p · open enter · back esc",
+                " 输入以搜索 · ↑↓/Ctrl+N/P 移动 · Enter 打开 · Esc 返回",
+            )
         } else {
-            " ↑↓/j/k rows · ←→ workspace · / search · a/b/w/i/d filter · enter open · esc close"
+            crate::i18n::tr(" ↑↓/j/k rows · ←→ workspace · / search · a/b/w/i/d filter · enter open · esc close", " ↑↓/j/k 选行 · ←→ 工作区 · / 搜索 · a/b/w/i/d 筛选 · Enter 打开 · Esc 关闭")
         },
         Style::default().fg(p.overlay0).bg(p.panel_bg),
     );
@@ -1057,13 +1271,17 @@ fn help_lines(
     );
     let key_width = groups
         .iter()
-        .flat_map(|(_, entries)| entries.iter().map(|(key, _)| key.chars().count()))
+        .flat_map(|(_, entries)| {
+            entries
+                .iter()
+                .map(|(key, _)| usize::from(display_width(key)))
+        })
         .max()
         .unwrap_or(8);
     if groups.is_empty() {
-        let message = " no matching keybinds";
+        let message = crate::i18n::tr(" no matching keybinds", " 没有匹配的快捷键");
         return vec![(
-            message.chars().count(),
+            usize::from(display_width(message)),
             Line::from(Span::styled(
                 message,
                 Style::default().fg(palette.overlay1).bg(palette.panel_bg),
@@ -1074,7 +1292,7 @@ fn help_lines(
     let mut lines = Vec::new();
     for (group, entries) in groups {
         lines.push((
-            group.len() + 1,
+            usize::from(display_width(group)) + 1,
             Line::from(Span::styled(
                 format!(" {group}"),
                 Style::default()
@@ -1084,8 +1302,10 @@ fn help_lines(
             )),
         ));
         for (key, label) in entries {
-            let padded_key = format!(" {key:<key_width$} ");
-            let width = padded_key.chars().count() + label.chars().count();
+            let padding = key_width.saturating_sub(usize::from(display_width(&key)));
+            let padded_key = format!(" {key}{} ", " ".repeat(padding));
+            let width =
+                usize::from(display_width(&padded_key)) + usize::from(display_width(&label));
             lines.push((
                 width,
                 Line::from(vec![
@@ -1116,8 +1336,10 @@ fn render_help_overlay(
 ) -> Option<OverlayRender> {
     use ratatui::widgets::{Paragraph, Widget, Wrap};
 
-    let q = popup(b.area, 76, 22)?;
-    let i = panel(b, q, p.accent, p.panel_bg)?;
+    let q = settings_card_area(b.area)?;
+    let card = chrome_modal_palette(p);
+    let p = &card;
+    let i = chrome_card(b, q, p.panel_bg)?;
     if i.width < 20 || i.height < 6 {
         return None;
     }
@@ -1126,7 +1348,7 @@ fn render_help_overlay(
         i.x,
         i.y,
         i.width,
-        "keybinds",
+        crate::i18n::tr("keybinds", "快捷键"),
         Style::default()
             .fg(p.text)
             .bg(p.panel_bg)
@@ -1137,9 +1359,9 @@ fn render_help_overlay(
         b,
         close,
         if h.search_focused {
-            " esc back "
+            crate::i18n::tr(" esc back ", " Esc 返回 ")
         } else {
-            " esc close "
+            crate::i18n::tr(" esc close ", " Esc 关闭 ")
         },
         Style::default()
             .fg(p.accent_foreground())
@@ -1155,7 +1377,11 @@ fn render_help_overlay(
         &if h.search_focused {
             " / ".to_owned()
         } else {
-            " / press / to filter by command or shortcut".to_owned()
+            crate::i18n::tr(
+                " / press / to filter by command or shortcut",
+                " / 按 / 按命令或快捷键筛选",
+            )
+            .to_owned()
         },
         Style::default()
             .fg(if h.search_focused { p.text } else { p.overlay0 })
@@ -1230,9 +1456,15 @@ fn render_help_overlay(
         i.bottom() - 1,
         i.width,
         if h.search_focused {
-            " edit ←→/home/end · kill ^u/^k · yank ^y · scroll ↑↓ · back esc"
+            crate::i18n::tr(
+                " edit ←→/home/end · kill ^u/^k · yank ^y · scroll ↑↓ · back esc",
+                " ←→/Home/End 编辑 · ^U/^K 剪切 · ^Y 粘贴 · ↑↓ 滚动 · Esc 返回",
+            )
         } else {
-            " search / · scroll j/k/↑↓/pgup/pgdn · close esc/enter"
+            crate::i18n::tr(
+                " search / · scroll j/k/↑↓/pgup/pgdn · close esc/enter",
+                " / 搜索 · j/k/↑↓/PgUp/PgDn 滚动 · Esc/Enter 关闭",
+            )
         },
         Style::default().fg(p.overlay0).bg(p.panel_bg),
     );
@@ -1280,7 +1512,7 @@ fn render_confirm_close_overlay(
     button(
         b,
         *ok,
-        " ↵ confirm ",
+        crate::i18n::tr(" ↵ confirm ", " ↵ 确认 "),
         Style::default()
             .fg(p.fill_foreground())
             .bg(p.red)
@@ -1289,7 +1521,7 @@ fn render_confirm_close_overlay(
     button(
         b,
         *cancel,
-        " esc cancel ",
+        crate::i18n::tr(" esc cancel ", " Esc 取消 "),
         Style::default()
             .fg(p.text)
             .bg(p.surface0)
@@ -1308,4 +1540,64 @@ fn render_confirm_close_overlay(
         cursor: None,
         ..OverlayRender::default()
     })
+}
+
+fn render_acp_tab_controls(
+    buffer: &mut Buffer,
+    controls: &ClientAcpTabControls,
+    palette: &Palette,
+) -> Option<OverlayRender> {
+    use crate::i18n::tr;
+    let area = buffer.area;
+    if area.width < 10 || area.height < 6 {
+        return None;
+    }
+    let count = controls.rows().count();
+    let width = area.width.min(64);
+    let height = area.height.min(count.saturating_add(6).clamp(7, 19) as u16);
+    let x = controls.anchor.x.min(area.right().saturating_sub(width));
+    let y = controls.anchor.y.saturating_sub(height).max(area.y).min(area.bottom().saturating_sub(height));
+    let outer = Rect::new(x, y, width, height);
+    let inner = panel(buffer, outer, palette.accent, palette.panel_bg)?;
+    let normal = Style::default().fg(palette.text).bg(palette.panel_bg);
+    let dim = Style::default().fg(palette.overlay0).bg(palette.panel_bg);
+    let active = Style::default().fg(palette.accent_foreground()).bg(palette.accent);
+    put_text(buffer, inner.x, inner.y, inner.width,
+        tr(" Effort / model · current tab ", " 推理强度 / 模型 · 当前标签页 "),
+        normal.add_modifier(Modifier::BOLD));
+    let summary = controls.summary().unwrap_or_default();
+    put_text(buffer, inner.x, inner.y + 1, inner.width, &summary, dim);
+    let footer_y = inner.bottom().saturating_sub(1);
+    let footer = Rect::new(inner.x, footer_y, inner.width, 1);
+    put_text(buffer, footer.x, footer.y, footer.width,
+        tr(" Close (Esc) ", " \u{5173}\u{95ed} (Esc) "), dim);
+    let message_y = footer_y.saturating_sub(1);
+    let message = if controls.loading.is_some() {
+        tr(" Waiting for the agent…", " \u{6b63}\u{5728}\u{7b49}\u{5f85}\u{667a}\u{80fd}\u{4f53}\u{2026}")
+    } else if let Some(message) = controls.feedback.as_deref() {
+        message
+    } else if count == 0 {
+        tr(" The agent does not advertise model or effort options.", " \u{8be5}\u{667a}\u{80fd}\u{4f53}\u{4e0d}\u{63d0}\u{4f9b}\u{6a21}\u{578b}\u{6216}\u{63a8}\u{7406}\u{9009}\u{9879}\u{3002}")
+    } else if !controls.has_effort() {
+        tr(" This ACP exposes model settings but no reasoning levels.", " 此 ACP 未提供推理强度选项。")
+    } else {
+        tr(" Select to apply immediately.", " \u{9009}\u{4e2d}\u{540e}\u{7acb}\u{5373}\u{5e94}\u{7528}\u{3002}")
+    };
+    // A very short terminal can only show the title, summary and footer.
+    if message_y > inner.y + 1 {
+        put_text(buffer, inner.x, message_y, inner.width, message, dim);
+    }
+    let row_top = inner.y + 2;
+    let visible = usize::from(message_y.saturating_sub(row_top));
+    let skip = (controls.selected + 1).saturating_sub(visible);
+    let mut hits = Vec::new();
+    for (i, (label,current)) in controls.rows().enumerate().skip(skip).take(visible) {
+        let row = Rect::new(inner.x, row_top + (i - skip) as u16, inner.width, 1);
+        let style = if i == controls.selected { active } else { normal };
+        buffer.set_style(row, style);
+        let marker = if current { "\u{2713}" } else { " " };
+        put_text(buffer, row.x, row.y, row.width, &format!(" {marker} {label}"), style);
+        hits.push((row, i));
+    }
+    Some(OverlayRender { area: outer, cancel: footer, acp_control_rows: hits, ..OverlayRender::default() })
 }

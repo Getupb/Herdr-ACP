@@ -1,3 +1,5 @@
+> **Herdr ACP v0.0.1** 是 [Herdr](https://github.com/herdrdev/herdr) 的独立衍生项目，增加了原生 ACP 团队协作、CLI 和 ACP 连接设置、智能体标签页、输出物侧栏与中英文界面。Windows 请参照[安装指南](extensions/acp-team/README.zh-CN.md)，使用 `Start-Herdr-ACP.cmd` 启动。下文原版下载与安装链接指向 Herdr，不是 Herdr ACP。
+
 # herdr
 
 

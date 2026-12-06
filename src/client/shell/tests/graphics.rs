@@ -312,6 +312,9 @@ fn every_dialog_and_menu_occludes_its_panel_not_the_whole_screen() {
         ClientShellOverlay::Settings(ClientSettingsOverlay {
             section: ClientSettingsSection::Theme,
             selected: 0,
+            appearance_editor: Default::default(),
+            appearance: Default::default(),
+
             original_theme_name: String::new(),
             theme_preview: None,
             original_palette: palette,
@@ -319,6 +322,9 @@ fn every_dialog_and_menu_occludes_its_panel_not_the_whole_screen() {
             integration_messages: Vec::new(),
             loading_integrations: false,
             installing_integrations: false,
+            acp: NativeAcpSettings::default(),
+            acp_message: None,
+            acp_manage: AcpManage::default(),
         }),
     ];
     for overlay in overlays {

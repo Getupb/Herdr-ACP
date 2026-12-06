@@ -29,6 +29,7 @@
 use std::cmp;
 use std::io::Write;
 
+use ratatui::layout::{Position, Rect};
 use unicode_width::UnicodeWidthStr;
 
 use crate::protocol::{
@@ -70,7 +71,7 @@ impl BlitEncoder {
     }
 
     pub(crate) fn encode(&self, frame: &FrameData, repaint: bool) -> EncodedBlit {
-        self.encode_inner(frame, repaint, false)
+        self.encode_inner(frame, repaint, false, None)
     }
 
     pub(crate) fn encode_with_suppressed_visible_cursor(
@@ -78,7 +79,18 @@ impl BlitEncoder {
         frame: &FrameData,
         repaint: bool,
     ) -> EncodedBlit {
-        self.encode_inner(frame, repaint, true)
+        self.encode_inner(frame, repaint, true, None)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn encode_refreshing_rect(
+        &self,
+        frame: &FrameData,
+        repaint: bool,
+        suppress_visible_cursor: bool,
+        rect: Rect,
+    ) -> EncodedBlit {
+        self.encode_inner(frame, repaint, suppress_visible_cursor, Some(rect))
     }
 
     fn encode_inner(
@@ -86,6 +98,7 @@ impl BlitEncoder {
         frame: &FrameData,
         repaint: bool,
         suppress_visible_cursor: bool,
+        refresh: Option<Rect>,
     ) -> EncodedBlit {
         let previous_frame = self.last_frame.as_ref();
         let prev = if repaint { None } else { previous_frame };
@@ -94,7 +107,7 @@ impl BlitEncoder {
             || prev.is_some_and(|p| p.width != frame.width || p.height != frame.height);
         let clear_before_full_redraw = previous_frame.is_none();
         let prof_stats =
-            crate::render_prof::enabled().then(|| compute_prof_blit_stats(frame, prev, full));
+            crate::render_prof::enabled().then(|| compute_prof_blit_stats(frame, prev, full, refresh));
         let prof_started = crate::render_prof::timer();
         let mut bytes = Vec::new();
         let mut next_last_visible_cursor = self.last_visible_cursor;
@@ -108,6 +121,7 @@ impl BlitEncoder {
             repeat_ime_anchor_after_sync(),
             clear_before_full_redraw,
             suppress_visible_cursor,
+            refresh,
         );
         if let Some(stats) = prof_stats {
             crate::render_prof::duration_since("ansi_encode.total", prof_started);
@@ -278,6 +292,7 @@ fn compute_prof_blit_stats(
     frame: &FrameData,
     prev: Option<&FrameData>,
     full: bool,
+    refresh: Option<Rect>,
 ) -> ProfBlitStats {
     let Some(prev) = prev.filter(|_| !full) else {
         let changed_cells = frame.cells.iter().filter(|cell| !cell.skip).count() as u64;
@@ -317,7 +332,7 @@ fn compute_prof_blit_stats(
                     cell,
                     &prev_sanitized_hyperlinks,
                     prev_cell,
-                ) || invalidated > 0)
+                ) || invalidated > 0 || refresh.is_some_and(|r| r.contains(Position::new(col, row))))
                 && to_skip == 0;
             if changed {
                 stats.changed_cells += 1;
@@ -554,6 +569,7 @@ fn blit_frame_to_with_cursor_memory_and_policy(
         repeat_ime_anchor,
         true,
         suppress_visible_cursor,
+        None,
     );
 }
 
@@ -679,6 +695,7 @@ fn blit_frame_to_with_cursor_memory_and_clear_policy(
     repeat_ime_anchor: bool,
     clear_before_full_redraw: bool,
     suppress_visible_cursor: bool,
+    refresh: Option<Rect>,
 ) {
     // On first frame or size change, do a full redraw.
     let full_redraw =
@@ -706,7 +723,7 @@ fn blit_frame_to_with_cursor_memory_and_clear_policy(
     } else {
         // Diff-based update: only write changed cells.
         let prev = prev.unwrap();
-        write_changed_cells(&mut writer, frame, prev);
+        write_changed_cells(&mut writer, frame, prev, refresh);
     }
 
     // Position the cursor while it is still hidden, then restore visibility.
@@ -1003,7 +1020,7 @@ fn cells_visually_equal(
     // Skip flag is only for ratatui internal use, not visual.
 }
 
-fn write_changed_cells(writer: &mut impl Write, frame: &FrameData, prev: &FrameData) {
+fn write_changed_cells(writer: &mut impl Write, frame: &FrameData, prev: &FrameData, refresh: Option<Rect>) {
     let mut last_sgr = String::new(); // Track last SGR to avoid redundant style changes.
     let mut last_style = None;
     let mut active_hyperlink = None;
@@ -1028,7 +1045,7 @@ fn write_changed_cells(writer: &mut impl Write, frame: &FrameData, prev: &FrameD
                     cell,
                     &prev_sanitized_hyperlinks,
                     prev_cell,
-                ) || invalidated > 0)
+                ) || invalidated > 0 || refresh.is_some_and(|r| r.contains(Position::new(col, row))))
                 && to_skip == 0
             {
                 let cursor_position =

@@ -397,7 +397,7 @@ fn onboarding_completion_persists_and_opens_endpoint_integrations() {
     assert!(matches!(
         state.overlay,
         Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-            section: ClientSettingsSection::Integrations,
+            section: ClientSettingsSection::Connections,
             loading_integrations: true,
             ..
         }))
@@ -420,7 +420,7 @@ fn onboarding_completion_persists_and_opens_endpoint_integrations() {
         assert!(matches!(
             state.overlay,
             Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-                section: ClientSettingsSection::Integrations,
+                section: ClientSettingsSection::Connections,
                 ..
             }))
         ));
@@ -442,7 +442,7 @@ fn onboarding_completion_persists_and_opens_endpoint_integrations() {
     assert!(matches!(
         state.overlay,
         Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-            section: ClientSettingsSection::Integrations,
+            section: ClientSettingsSection::Connections,
             ..
         }))
     ));
@@ -459,7 +459,7 @@ fn onboarding_completion_persists_and_opens_endpoint_integrations() {
     assert!(matches!(
         state.overlay,
         Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-            section: ClientSettingsSection::Integrations,
+            section: ClientSettingsSection::Connections,
             ..
         }))
     ));
@@ -497,7 +497,7 @@ fn unavailable_integration_list_does_not_wedge_settings() {
     assert!(matches!(
         state.overlay,
         Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-            section: ClientSettingsSection::Integrations,
+            section: ClientSettingsSection::Connections,
             loading_integrations: false,
             ..
         }))
@@ -676,10 +676,10 @@ fn update_ready_menu_opens_client_owned_release_notes_and_dismisses_by_version()
     state.set_snapshot(Box::new(endpoint_snapshot.clone()));
     state.set_pane_surface(surface());
     let shell = state.compose(106, 30).expect("shell frame");
-    assert_eq!(state.hits.global_launcher.width, 8);
+    assert_eq!(state.hits.global_launcher.width, 6);
     let launcher = state.hits.global_launcher;
     let shell_buffer = shell.to_ratatui_buffer().expect("shell buffer");
-    let badge_x = launcher.right().saturating_sub(6);
+    let badge_x = launcher.x;
     assert_eq!(
         shell_buffer[(badge_x, launcher.y)].fg,
         state.config.palette.accent
@@ -739,7 +739,7 @@ fn update_ready_menu_opens_client_owned_release_notes_and_dismisses_by_version()
     );
     assert_eq!(
         menu_buffer[(update_row.x + 3, update_row.y)].fg,
-        state.config.palette.text
+        render::chrome_modal_palette(&state.config.palette).text
     );
     state.activate_global_menu_item(3, &mut ClientShellInput::default());
     let notes = state.compose(106, 30).expect("release notes");
@@ -891,7 +891,7 @@ fn update_ready_menu_opens_client_owned_release_notes_and_dismisses_by_version()
     installed_surface.projection_revision = 2;
     state.set_pane_surface(installed_surface);
     state.compose(106, 30).expect("installed shell");
-    assert_eq!(state.hits.global_launcher.width, 6);
+    assert_eq!(state.hits.global_launcher.width, 4);
     state.toggle_global_menu();
     let installed = state.compose(106, 30).expect("installed menu");
     let installed_text = installed
@@ -1044,7 +1044,7 @@ fn outdated_integration_badges_launcher_settings_and_settings_tab() {
     state.set_snapshot(Box::new(endpoint_snapshot));
     state.set_pane_surface(surface());
     let shell = state.compose(106, 30).expect("integration attention shell");
-    assert_eq!(state.hits.global_launcher.width, 8);
+    assert_eq!(state.hits.global_launcher.width, 6);
     let shell_text = shell
         .cells
         .iter()
@@ -1069,12 +1069,13 @@ fn outdated_integration_badges_launcher_settings_and_settings_tab() {
         .iter()
         .map(|cell| cell.symbol.as_str())
         .collect::<String>();
-    assert!(settings_text.contains("● integrations"));
+    assert!(settings_text.contains("● Connections"));
+    assert!(!settings_text.contains("● integrations"));
     let integrations_tab = state
         .hits
         .settings_tabs
         .iter()
-        .find(|(_, section)| *section == ClientSettingsSection::Integrations)
+        .find(|(_, section)| *section == ClientSettingsSection::Connections)
         .map(|(rect, _)| *rect)
         .expect("integrations tab");
     let settings_buffer = settings.to_ratatui_buffer().expect("settings buffer");
@@ -1084,7 +1085,7 @@ fn outdated_integration_badges_launcher_settings_and_settings_tab() {
     );
     assert_eq!(
         settings_buffer[(integrations_tab.x + 3, integrations_tab.y)].fg,
-        state.config.palette.overlay1
+        render::chrome_modal_palette(&state.config.palette).overlay1
     );
 }
 
@@ -1103,7 +1104,7 @@ fn combined_update_and_integration_attention_preserves_both_badges() {
     state.set_snapshot(Box::new(endpoint_snapshot));
     state.set_pane_surface(surface());
     state.compose(106, 30).expect("combined attention shell");
-    assert_eq!(state.hits.global_launcher.width, 8);
+    assert_eq!(state.hits.global_launcher.width, 6);
 
     state.toggle_global_menu();
     let menu = state.compose(106, 30).expect("combined attention menu");
@@ -1140,7 +1141,7 @@ fn current_release_notes_use_whats_new_without_attention_badge() {
     state.set_snapshot(Box::new(endpoint_snapshot));
     state.set_pane_surface(surface());
     state.compose(106, 30).expect("shell frame");
-    assert_eq!(state.hits.global_launcher.width, 6);
+    assert_eq!(state.hits.global_launcher.width, 4);
     state.toggle_global_menu();
     let menu = state.compose(106, 30).expect("what's new menu");
     let text = menu
@@ -1149,6 +1150,31 @@ fn current_release_notes_use_whats_new_without_attention_badge() {
         .map(|cell| cell.symbol.as_str())
         .collect::<String>();
     assert!(text.contains("what's new"));
+}
+
+#[test]
+fn settings_connections_matches_theme_popup_size() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(surface());
+    state.open_settings_overlay();
+    for (width, height) in [(106, 30), (54, 17)] {
+        if let Some(ClientShellOverlay::Settings(settings)) = &mut state.overlay {
+            settings.section = ClientSettingsSection::Theme;
+        }
+        state.compose(width, height).expect("theme settings frame");
+        let theme = state.hits.settings_popup;
+        for page in [AcpPage::Acp, AcpPage::Cli] {
+            if let Some(ClientShellOverlay::Settings(settings)) = &mut state.overlay {
+                settings.section = ClientSettingsSection::Connections;
+                settings.acp_manage.page = page;
+            }
+            state
+                .compose(width, height)
+                .expect("connections settings frame");
+            assert_eq!(state.hits.settings_popup, theme);
+        }
+    }
 }
 
 #[test]
@@ -1200,7 +1226,24 @@ fn client_settings_preview_restore_and_endpoint_integrations_are_owned_by_overla
         let next = state.handle_input_bytes(b"\t");
         assert!(next.actions.is_empty());
     }
-    let integrations = state.handle_input_bytes(b"\t");
+    if let Some(ClientShellOverlay::Settings(settings)) = &mut state.overlay {
+        settings.section = ClientSettingsSection::Connections;
+    }
+    if let Some(ClientShellOverlay::Settings(settings)) = &mut state.overlay {
+        settings.acp.providers.push(NativeAcpProvider {
+            id: "codex-acp".into(),
+            name: "Codex CLI".into(),
+            cli_state: "installed".into(),
+            ..Default::default()
+        });
+        settings.acp.providers.push(NativeAcpProvider {
+            id: "claude-acp".into(),
+            name: "Claude Code".into(),
+            cli_state: "missing".into(),
+            ..Default::default()
+        });
+    }
+    let integrations = state.handle_input_bytes(b"2");
     let [ClientShellAction::Endpoint { request, .. }] = &integrations.actions[..] else {
         panic!("integration section should request endpoint status");
     };
@@ -1235,7 +1278,7 @@ fn client_settings_preview_restore_and_endpoint_integrations_are_owned_by_overla
             )
             .0
     );
-    let frame = state.compose(106, 30).expect("loaded integrations");
+    let frame = state.compose(106, 30).expect("loaded Connections");
     let text = frame
         .cells
         .chunks(frame.width as usize)
@@ -1246,8 +1289,8 @@ fn client_settings_preview_restore_and_endpoint_integrations_are_owned_by_overla
         })
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(text.contains("update available"));
-    assert!(text.contains("not found"));
+    assert!(!text.contains("Hooks need update"));
+    assert!(!text.contains("Not found"));
     assert!(!text.contains("pane labels"));
 
     let popup = state.hits.settings_popup;
@@ -1313,4 +1356,189 @@ fn client_settings_preview_restore_and_endpoint_integrations_are_owned_by_overla
             ..
         })) if integration_messages == &["installed codex"]
     ));
+}
+
+#[test]
+fn native_locale_switch_repaints_menu_and_settings_without_reopening() {
+    use crate::i18n;
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(surface());
+    let strip = |frame: &FrameData| {
+        frame
+            .cells
+            .iter()
+            .map(|cell| cell.symbol.as_str())
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<String>()
+    };
+
+    i18n::set_language("zh-CN");
+    state.toggle_global_menu();
+    let menu = state.compose(106, 30).expect("Chinese global menu");
+    let text = strip(&menu);
+    assert!(
+        text.contains("菜单") && text.contains("设置") && text.contains("快捷键"),
+        "{text}"
+    );
+
+    state.activate_global_menu_item(0, &mut ClientShellInput::default());
+    let settings = state.compose(52, 26).expect("Chinese settings");
+    let text = strip(&settings);
+    assert!(
+        text.contains("设置") && text.contains("语言") && text.contains("状态图标"),
+        "{text}"
+    );
+    assert!(state
+        .hits
+        .settings_tabs
+        .iter()
+        .any(|(_, section)| *section == ClientSettingsSection::AcpLanguage));
+
+    i18n::set_language("en");
+    let settings = state
+        .compose(52, 26)
+        .expect("English settings without closing");
+    let text = strip(&settings);
+    assert!(
+        text.contains("settings") && text.contains("language") && text.contains("indicators"),
+        "{text}"
+    );
+    assert!(!text.contains("设置"));
+}
+
+#[test]
+fn language_click_and_space_only_select_until_enter() {
+    use crate::i18n;
+
+    i18n::set_language("zh-CN");
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(surface());
+    state.open_settings_overlay();
+    state.select_settings_section(ClientSettingsSection::AcpLanguage, &mut ClientShellInput::default());
+    state.compose(106, 30).expect("language page");
+    let english = state.hits.settings_choices.iter().find(|(_, index)| *index == 1).unwrap().0;
+    assert!(state.hits.overlay_primary.is_empty());
+    state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: english.x + 2,
+        row: english.y,
+        modifiers: KeyModifiers::empty(),
+    })]);
+    state.handle_input_bytes(b" ");
+    let Some(ClientShellOverlay::Settings(settings)) = state.overlay.as_ref() else {
+        panic!("expected language settings");
+    };
+    assert_eq!(settings.selected, 1);
+    assert_eq!(settings.acp.language, "zh-CN");
+    assert!(settings.acp_message.is_none(), "selection must not call the settings writer");
+    assert_eq!(i18n::language(), "zh-CN");
+    state.handle_input_bytes(b"\x1b");
+    assert_eq!(i18n::language(), "zh-CN");
+}
+
+#[test]
+fn theme_and_language_use_the_requested_footer_geometry() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(surface());
+    state.open_settings_overlay();
+    let theme = state.compose(106, 40).expect("theme footer");
+    let theme = theme.to_ratatui_buffer().unwrap();
+    let strip = |b: &ratatui::buffer::Buffer, y: u16| (0..b.area.width)
+        .map(|x| b[(x, y)].symbol()).collect::<String>();
+    let close = state.hits.overlay_cancel;
+    let theme_buttons = strip(&theme, close.y);
+    let theme_hint = strip(&theme, close.y - 1);
+    assert!(!theme_buttons.contains("Enter apply"));
+    assert!(theme_buttons.contains("esc close"));
+    assert!(theme_hint.contains("1/2 Theme pages") && !theme_hint.contains("1/2/3") && theme_hint.contains("Tab Settings section"));
+
+    state.select_settings_section(ClientSettingsSection::AcpLanguage, &mut ClientShellInput::default());
+    let lang = state.compose(106, 40).expect("language footer");
+    let lang = lang.to_ratatui_buffer().unwrap();
+    let close = state.hits.overlay_cancel;
+    let lang_buttons = strip(&lang, close.y);
+    let lang_hint = strip(&lang, close.y - 1);
+    assert!(lang_buttons.find("Enter apply").unwrap() < lang_buttons.find("esc close").unwrap());
+    assert!(state.hits.overlay_primary.is_empty());
+
+    state.select_settings_section(ClientSettingsSection::Sound, &mut ClientShellInput::default());
+    let sound = state.compose(106, 40).expect("sound footer");
+    let sound = sound.to_ratatui_buffer().unwrap();
+    let close = state.hits.overlay_cancel;
+    assert_eq!(strip(&sound, close.y - 1), lang_hint);
+}
+
+#[test]
+fn language_heading_and_notification_choices_use_consecutive_rows() {
+    crate::i18n::set_language("zh-CN");
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(surface());
+    state.open_settings_overlay();
+    let mut show = |section| {
+        state.select_settings_section(section, &mut ClientShellInput::default());
+        let frame = state.compose(106, 40).unwrap().to_ratatui_buffer().unwrap();
+        (frame, state.hits.settings_choices.iter().map(|(r, _)| r.y).collect::<Vec<_>>())
+    };
+    let read = |frame: &ratatui::buffer::Buffer, y| {
+        let x = (frame.area.width - 76) / 2 + 1;
+        (x..x + 74).map(|x| frame[(x, y)].symbol().trim()).collect::<String>()
+    };
+    let (language, choices) = show(ClientSettingsSection::AcpLanguage);
+    assert!(read(&language, choices[0] - 3).contains("语言切换"));
+    assert!(read(&language, choices[0] - 2).contains("将所选语言应用到全局"));
+    assert!(read(&language, choices[0] - 1).is_empty());
+    let (notification, choices) = show(ClientSettingsSection::Toast);
+    assert!(read(&notification, choices[0] - 2).contains("选择后台通知的显示位置"));
+    assert!(read(&notification, choices[0] - 1).is_empty());
+    assert_eq!(choices.len(), 4);
+    assert!(choices.windows(2).all(|pair| pair[0] + 1 == pair[1]));
+    crate::i18n::set_language("en");
+}
+
+#[test]
+fn appearance_prompt_uses_one_footer_close_and_clickable_opacity_focus() {
+    use crate::client::shell::appearance::{Action, Page};
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(surface());
+    state.open_settings_overlay();
+    let mut outcome = ClientShellInput::default();
+    state.appearance_action(Action::Page(Page::Custom), &mut outcome);
+    state.compose(106, 40).unwrap();
+    let (row, action) = state.hits.appearance_actions.iter().copied()
+        .find(|(_, action)| matches!(action, Action::SelectOpacity)).unwrap();
+    state.appearance_action(action, &mut outcome);
+    let frame = state.compose(106, 40).unwrap().to_ratatui_buffer().unwrap();
+    assert_eq!(frame[(row.x, row.y)].bg, state.config.palette.accent);
+    assert!(!state.hits.appearance_actions.iter().any(|(_, a)| matches!(a, Action::CreatePrompt)));
+    state.appearance_action(Action::Page(Page::Presets), &mut outcome);
+    state.compose(106, 40).unwrap();
+    assert!(state.hits.appearance_actions.iter().any(|(_, a)| matches!(a, Action::CreatePrompt)));
+    assert!(state.hits.appearance_actions.iter().any(|(_, a)| matches!(a, Action::RenamePreset)));
+    assert!(!state.hits.appearance_actions.iter().any(|(_, a)| matches!(a, Action::RemovePreset)));
+    state.select_settings_choice(3);
+    state.compose(106, 40).unwrap();
+    assert!(state.hits.appearance_actions.iter().any(|(_, a)| matches!(a, Action::RemovePreset)));
+    state.appearance_action(Action::CreatePrompt, &mut outcome);
+    assert!(state.insert_appearance_text("深蓝色，金色点缀"));
+    let frame = state.compose(106, 40).unwrap();
+    let cursor = frame.cursor.as_ref().unwrap();
+    assert!(cursor.visible && cursor.shape == 6);
+    let buffer = frame.to_ratatui_buffer().unwrap();
+    let save = state.hits.overlay_primary;
+    let close = state.hits.overlay_cancel;
+    assert_eq!(save.y, close.y);
+    assert!(!save.is_empty() && save.right() < close.x);
+    assert_eq!(buffer[(save.x + 1, save.y)].symbol(), "E");
+
+    state.cancel_settings_overlay();
+    assert!(matches!(state.overlay, Some(ClientShellOverlay::Settings(ref settings))
+        if settings.appearance_editor.prompt.is_none() && settings.appearance_editor.page == Page::Presets));
+    state.cancel_settings_overlay();
+    assert!(state.overlay.is_none());
 }

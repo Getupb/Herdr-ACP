@@ -43,6 +43,17 @@ pub(crate) enum ClientEndpointFocusTarget {
     },
 }
 
+impl ClientShellEndpoint {
+    /// Localize only the built-in local machine, never a user-supplied profile label.
+    pub(crate) fn display_label(&self) -> &str {
+        if self.endpoint_id.is_local() {
+            crate::i18n::tr("Local", "本机")
+        } else {
+            &self.label
+        }
+    }
+}
+
 impl ClientShellState {
     pub(crate) fn set_endpoint_catalog(&mut self, profiles: &[SavedSshEndpoint]) {
         let mut next = Vec::with_capacity(profiles.len().saturating_add(1));
@@ -463,7 +474,10 @@ impl ClientShellState {
         self.endpoints
             .iter()
             .find(|endpoint| &endpoint.endpoint_id == endpoint_id)
-            .map_or("Unknown endpoint", |endpoint| endpoint.label.as_str())
+            .map_or(
+                crate::i18n::tr("Unknown endpoint", "未知端点"),
+                ClientShellEndpoint::display_label,
+            )
     }
 
     pub(crate) fn active_endpoint_label(&self) -> &str {
@@ -721,11 +735,23 @@ pub(super) fn endpoint_status_presentation(
     palette: &Palette,
 ) -> (&'static str, &'static str, ratatui::style::Color) {
     match status {
-        ClientEndpointStatus::Connecting => ("◐", "connecting", palette.yellow),
-        ClientEndpointStatus::Online => ("●", "online", palette.green),
-        ClientEndpointStatus::Reconnecting => ("◐", "reconnecting", palette.yellow),
-        ClientEndpointStatus::Attention => ("!", "attention", palette.red),
-        ClientEndpointStatus::Disabled => ("·", "disabled", palette.overlay0),
+        ClientEndpointStatus::Connecting => (
+            "◐",
+            crate::i18n::tr("connecting", "正在连接"),
+            palette.yellow,
+        ),
+        ClientEndpointStatus::Online => ("●", crate::i18n::tr("online", "在线"), palette.green),
+        ClientEndpointStatus::Reconnecting => (
+            "◐",
+            crate::i18n::tr("reconnecting", "正在重连"),
+            palette.yellow,
+        ),
+        ClientEndpointStatus::Attention => {
+            ("!", crate::i18n::tr("attention", "需处理"), palette.red)
+        }
+        ClientEndpointStatus::Disabled => {
+            ("·", crate::i18n::tr("disabled", "已禁用"), palette.overlay0)
+        }
     }
 }
 

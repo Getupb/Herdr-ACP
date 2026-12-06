@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ClientGlobalMenuAction {
@@ -24,30 +25,30 @@ pub(super) fn global_menu_items(
 ) -> Vec<(&'static str, ClientGlobalMenuAction)> {
     let mut items = vec![
         (
-            "settings",
+            tr("settings", "设置"),
             ClientGlobalMenuAction::Binding(crate::input::KeybindAction::Settings),
         ),
         (
-            "keybinds",
+            tr("keybinds", "快捷键"),
             ClientGlobalMenuAction::Binding(crate::input::KeybindAction::Help),
         ),
         (
-            "reload config",
+            tr("reload config", "重新加载配置"),
             ClientGlobalMenuAction::Binding(crate::input::KeybindAction::ReloadConfig),
         ),
     ];
     if snapshot.update_available.is_some() || snapshot.latest_release_notes_available {
         items.push((
             if snapshot.update_available.is_some() {
-                "update ready"
+                tr("update ready", "更新已就绪")
             } else {
-                "what's new"
+                tr("what's new", "更新说明")
             },
             ClientGlobalMenuAction::WhatsNew,
         ));
     }
     items.push((
-        "detach",
+        tr("detach", "断开会话"),
         ClientGlobalMenuAction::Binding(crate::input::KeybindAction::Detach),
     ));
     items

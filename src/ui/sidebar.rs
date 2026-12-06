@@ -15,6 +15,7 @@ use crate::app::state::Palette;
 use crate::app::AppState;
 use crate::detect::AgentState;
 use crate::terminal::TerminalRuntimeRegistry;
+use unicode_segmentation::UnicodeSegmentation;
 
 pub(crate) struct AgentPanelEntry {
     pub ws_idx: usize,
@@ -238,9 +239,12 @@ pub(crate) fn resolved_token_spans(
             ResolvedTokenKind::Machine(text)
             | ResolvedTokenKind::Tab(text)
             | ResolvedTokenKind::Pane(text)
-            | ResolvedTokenKind::Agent(text)
-            | ResolvedTokenKind::Branch(text) => spans.push(Span::styled(
+            | ResolvedTokenKind::Agent(text) => spans.push(Span::styled(
                 truncate_end(text, budgets[index]),
+                apply_token_style(secondary_style, token.style),
+            )),
+            ResolvedTokenKind::Branch(text) => spans.push(Span::styled(
+                truncate_branch_middle(text, budgets[index]),
                 apply_token_style(secondary_style, token.style),
             )),
             ResolvedTokenKind::GitStatus { ahead, behind } => {
@@ -272,6 +276,55 @@ pub(crate) fn resolved_token_spans(
         }
     }
     spans
+}
+
+// Branches commonly use long shared prefixes such as "feature/" or
+// "worktree/". Keep the distinguishing suffix visible on a narrow sidebar.
+fn truncate_branch_middle(branch: &str, max_width: usize) -> String {
+    if display_width(branch) <= max_width || max_width < 3 {
+        return truncate_end(branch, max_width);
+    }
+    let mut prefix = String::new();
+    let mut prefix_used = 0;
+    let prefix_budget = (max_width / 3).max(1);
+    for grapheme in branch.graphemes(true) {
+        let width = display_width(grapheme);
+        if prefix_used + width > prefix_budget {
+            break;
+        }
+        prefix.push_str(grapheme);
+        prefix_used += width;
+    }
+
+    let mut suffix_start = branch.len();
+    let mut suffix_used = 0;
+    let suffix_budget = max_width - prefix_used - 1;
+    for (start, grapheme) in branch.grapheme_indices(true).rev() {
+        let width = display_width(grapheme);
+        if start < prefix.len() || suffix_used + width > suffix_budget {
+            break;
+        }
+        suffix_start = start;
+        suffix_used += width;
+    }
+    format!("{prefix}…{}", &branch[suffix_start..])
+}
+
+#[cfg(test)]
+mod branch_truncation_tests {
+    use super::*;
+
+    #[test]
+    fn narrow_branch_preserves_the_distinguishing_suffix_and_cell_width() {
+        assert_eq!(
+            truncate_branch_middle("feature/delegate-receipts", 12),
+            "feat…eceipts"
+        );
+        let branch = truncate_branch_middle("功能分支/协同任务", 9);
+        assert!(branch.ends_with("任务"));
+        assert!(display_width(&branch) <= 9);
+        assert_eq!(truncate_branch_middle("main", 9), "main");
+    }
 }
 
 fn apply_token_style(mut style: Style, patch: crate::config::SidebarTokenStyle) -> Style {

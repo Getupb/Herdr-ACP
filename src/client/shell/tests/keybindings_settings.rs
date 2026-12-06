@@ -73,6 +73,17 @@ fn shell_new_controls_use_the_same_client_action_routes_as_keybinds() {
     state.compose(106, 20).expect("composed frame");
 
     let new_workspace = state.hits.new_workspace;
+    let sidebar = state.layout(106, 20).sidebar;
+    assert_eq!(new_workspace.y, sidebar.y);
+    assert_eq!(new_workspace.right(), sidebar.right() - 1);
+    let open_workspace = state.hits.open_workspace;
+    assert!(!open_workspace.is_empty());
+    assert_eq!(open_workspace.y, new_workspace.y);
+    assert!(open_workspace.right() < new_workspace.x);
+    let settings_launcher = state.hits.global_launcher;
+    assert_eq!(settings_launcher.x, sidebar.x);
+    assert_eq!(settings_launcher.y, sidebar.bottom() - 1);
+    assert!(!settings_launcher.is_empty());
     let create_workspace =
         state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),

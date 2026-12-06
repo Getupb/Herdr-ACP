@@ -60,6 +60,8 @@ fn fast_path_blocker(
 ) -> Option<&'static str> {
     if state.mode != ClientShellMode::Terminal {
         Some("client_surface_patch.fallback.mode")
+    } else if state.config.appearance.wallpaper.is_some() {
+        Some("client_surface_patch.fallback.wallpaper")
     } else if state.overlay.is_some() {
         Some("client_surface_patch.fallback.overlay")
     } else if state.endpoint_error.is_some() {
@@ -176,14 +178,21 @@ impl ClientShellState {
             let (cols, rows) = self.last_composed_size.unwrap_or_default();
             self.layout(cols, rows).pane_surface
         });
-        let composed_patch = fast_path_area.map(|area| ClientComposedSurfacePatch {
+        let preset_colors = super::composition::preset_pane_colors(&self.config.palette);
+        let mut composed_patch = fast_path_area.map(|area| ClientComposedSurfacePatch {
             rows: patch
                 .rows
                 .iter()
-                .map(|row| crate::protocol::PaneSurfacePatchRow {
-                    x: area.x.saturating_add(row.x),
-                    y: area.y.saturating_add(row.y),
-                    cells: row.cells.clone(),
+                .map(|row| {
+                    let mut cells = row.cells.clone();
+                    if let Some(colors) = preset_colors {
+                        super::composition::tint_default_cells(&mut cells, colors);
+                    }
+                    crate::protocol::PaneSurfacePatchRow {
+                        x: area.x.saturating_add(row.x),
+                        y: area.y.saturating_add(row.y),
+                        cells,
+                    }
                 })
                 .collect(),
             cursor: patch
@@ -242,6 +251,20 @@ impl ClientShellState {
                         self.pane_scroll_targets.remove(&updated.pane_id);
                     }
                 }
+            }
+            let previous_badge = self.hits.acp_prompt.as_ref().map(|(rect,_)|*rect);
+            self.hits.acp_prompt = self.pane_surface.as_ref().and_then(|surface| {
+                self.acp_prompt_hit(&surface.frame, (area.x, area.y))
+            });
+            let current_badge = self.hits.acp_prompt.as_ref().map(|(rect,_)|*rect);
+            // A partial row could write into the middle of the one-write badge.
+            // Recompose if the badge appeared/moved or this patch touched it.
+            if previous_badge != current_badge || current_badge.is_some_and(|badge|
+                composed_patch.as_ref().is_some_and(|view| view.rows.iter().any(|row|
+                    row.y == badge.y && row.x <= badge.right() &&
+                    row.x.saturating_add(row.cells.len() as u16) > badge.x)))
+            {
+                composed_patch = None;
             }
             self.invalidate_link_hover();
             self.reconcile_input_source();

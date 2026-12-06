@@ -35,6 +35,7 @@ pub(crate) struct ClientShellConfig {
     pub(super) theme_name: String,
     pub(super) theme_runtime: crate::app::state::ThemeRuntimeConfig,
     pub(super) palette: Palette,
+    pub(super) appearance: super::appearance::Appearance,
     pub(super) keybinds: LiveKeybindConfig,
     pub(super) local_keys: crate::config::KeysConfig,
     pub(super) keybinding_source: ClientShellKeybindingSource,
@@ -51,6 +52,7 @@ pub(crate) struct ClientShellConfig {
     pub(super) preferences: preferences::ClientChromePreferences,
     pub(super) startup_config_diagnostic: Option<String>,
     pub(super) startup_onboarding: bool,
+    pub(super) acp_profile: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +106,7 @@ pub(super) struct ShellHitMap {
     pub(super) sidebar_section_divider: Rect,
     pub(super) sidebar_toggle: Rect,
     pub(super) new_workspace: Rect,
+    pub(super) open_workspace: Rect,
     pub(super) new_tab: Rect,
     pub(super) tab_scroll_left: Rect,
     pub(super) tab_scroll_right: Rect,
@@ -130,8 +133,19 @@ pub(super) struct ShellHitMap {
     pub(super) help_scroll_metrics: Option<crate::pane::ScrollMetrics>,
     pub(super) help_max_scroll: usize,
     pub(super) settings_popup: Rect,
+    #[cfg(windows)]
+    pub(super) chrome_popup: Option<Rect>,
     pub(super) settings_tabs: Vec<(Rect, ClientSettingsSection)>,
     pub(super) settings_choices: Vec<(Rect, usize)>,
+    pub(super) appearance_actions: Vec<(Rect, super::appearance::Action)>,
+    pub(super) output_area: Rect,
+    pub(super) output_toggle: Rect,
+    pub(super) output_rows: Vec<super::outputs::OutputHit>,
+    pub(super) acp_tab_rows: Vec<(Rect, usize)>,
+    pub(super) acp_prompt: Option<(Rect, AcpPromptTarget)>,
+    pub(super) acp_controls_area: Rect,
+    pub(super) acp_control_rows: Vec<(Rect, usize)>,
+    pub(super) acp_actions: Vec<(Rect, AcpUiAction)>,
     pub(super) product_announcement_scrollbar: Rect,
     pub(super) product_announcement_scroll_metrics: Option<crate::pane::ScrollMetrics>,
     pub(super) product_announcement_max_scroll: usize,
@@ -246,6 +260,13 @@ pub(crate) enum ClientShellAction {
         boot_id: String,
         request: Box<crate::api::schema::Request>,
     },
+    OpenLocalAcpTab {
+        boot_id: String,
+        params: Box<crate::api::schema::PluginPaneOpenParams>,
+        label: Option<String>,
+        focus: bool,
+        workspace_main: Option<WorkspaceMain>,
+    },
     ClipboardWrite(Vec<u8>),
     OpenSafeWebUrl(String),
     ActivateEndpoint {
@@ -254,6 +275,15 @@ pub(crate) enum ClientShellAction {
     },
     ReplayMouse(Vec<crossterm::event::MouseEvent>),
     Keybind(crate::input::KeybindAction),
+}
+
+#[derive(Debug)]
+pub(crate) enum WorkspaceMain {
+    Existing,
+    Fresh {
+        tab: crate::api::schema::TabInfo,
+        pane: crate::api::schema::PaneInfo,
+    },
 }
 
 #[derive(Default)]
@@ -291,10 +321,13 @@ pub(super) enum ClientShellOverlayKind {
     ContextMenu,
     GlobalMenu,
     Settings,
+    AcpTabPicker,
+    AcpTabControls,
 }
 
 #[derive(Debug)]
 pub(super) enum ClientRenameTarget {
+    OpenWorkspace,
     NewWorkspace {
         source_workspace_id: Option<String>,
         cwd: Option<String>,
@@ -387,7 +420,8 @@ pub(super) enum ClientSettingsSection {
     Indicators,
     Sound,
     Toast,
-    Integrations,
+    AcpLanguage,
+    Connections,
 }
 
 impl ClientSettingsSection {
@@ -396,16 +430,19 @@ impl ClientSettingsSection {
         Self::Indicators,
         Self::Sound,
         Self::Toast,
-        Self::Integrations,
+        Self::AcpLanguage,
+        Self::Connections,
     ];
 
     pub(super) fn label(self) -> &'static str {
+        use crate::i18n::tr;
         match self {
-            Self::Theme => "theme",
-            Self::Indicators => "indicators",
-            Self::Sound => "sound",
-            Self::Toast => "toasts",
-            Self::Integrations => "integrations",
+            Self::Theme => tr("theme", "主题"),
+            Self::Indicators => tr("indicators", "状态图标"),
+            Self::Sound => tr("sound", "声音"),
+            Self::Toast => tr("toasts", "通知"),
+            Self::AcpLanguage => tr("language", "语言"),
+            Self::Connections => tr("Connections", "连接"),
         }
     }
 }
@@ -414,6 +451,8 @@ impl ClientSettingsSection {
 pub(super) struct ClientSettingsOverlay {
     pub(super) section: ClientSettingsSection,
     pub(super) selected: usize,
+    pub(super) appearance_editor: super::appearance::Editor,
+    pub(super) appearance: super::appearance::Appearance,
     pub(super) original_theme_name: String,
     pub(super) original_palette: Palette,
     pub(super) theme_preview: Option<String>,
@@ -421,6 +460,107 @@ pub(super) struct ClientSettingsOverlay {
     pub(super) integration_messages: Vec<String>,
     pub(super) loading_integrations: bool,
     pub(super) installing_integrations: bool,
+    pub(super) acp: NativeAcpSettings,
+    pub(super) acp_message: Option<String>,
+    pub(super) acp_manage: AcpManage,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct NativeAcpSettings {
+    pub(super) language: String,
+    pub(super) adapter: Option<String>,
+    pub(super) adapters: Vec<String>,
+    pub(super) providers: Vec<NativeAcpProvider>,
+    pub(super) message: Option<String>,
+    pub(super) error: Option<String>,
+    pub(super) proposal: Option<NativeAcpProposal>,
+    pub(super) login_provider: Option<String>,
+    pub(super) login_launch: Option<serde_json::Value>,
+    pub(super) effort: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct NativeAcpProvider {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) cli_path: Option<String>,
+    pub(super) cli_state: String,
+    pub(super) acp_state: String,
+    pub(super) acp_kind: String,
+    pub(super) acp_source: String,
+    pub(super) login_state: String,
+    pub(super) can_login: bool,
+    pub(super) can_create: bool,
+    pub(super) download_mode: Option<String>,
+    pub(super) doc: Option<String>,
+    pub(super) download: Option<String>,
+    pub(super) error: Option<String>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub(super) struct NativeAcpProposal {
+    pub(super) id: String,
+    pub(super) action: String,
+    #[serde(default)]
+    pub(super) command: String,
+    #[serde(default)]
+    pub(super) args: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum AcpPage {
+    #[default]
+    Acp,
+    Cli,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum AcpUiAction {
+    AcpPage,
+    CliPage,
+    InstallHook,
+    Refresh,
+    Login,
+    Logout,
+    Scan,
+    Manual,
+    Create,
+    Docs,
+    Assist,
+    Download,
+    InstallWrapper,
+    Accept,
+    SetLead,
+    Submit,
+    CancelEdit,
+    EditField(usize),
+}
+
+#[derive(Debug)]
+pub(super) struct AcpEdit {
+    pub(super) fields: [TextEditor; 3],
+    pub(super) field: usize,
+    pub(super) assisted: bool,
+}
+
+#[derive(Debug)]
+pub(super) struct AcpPending {
+    pub(super) action: AcpUiAction,
+    pub(super) login_provider: Option<String>,
+    pub(super) result: std::sync::mpsc::Receiver<Result<NativeAcpSettings, String>>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct AcpManage {
+    pub(super) setup: bool,
+    pub(super) page: AcpPage,
+    pub(super) remote_hooks: bool,
+    pub(super) busy: Option<AcpPending>,
+    pub(super) edit: Option<AcpEdit>,
+    pub(super) confirm: Option<AcpUiAction>,
+    pub(super) proposal: Option<NativeAcpProposal>,
 }
 
 #[derive(Debug)]
@@ -445,14 +585,15 @@ pub(super) struct ClientWorktreeOpenEntry {
 
 impl ClientWorktreeOpenEntry {
     pub(super) fn status_label(&self) -> &'static str {
+        use crate::i18n::tr;
         if self.open_workspace_id.is_some() {
-            "open"
+            tr("open", "已打开")
         } else if self.branch.is_some() {
             ""
         } else if self.is_detached && self.is_linked_worktree {
-            "detached"
+            tr("detached", "分离状态")
         } else {
-            "root"
+            tr("root", "主工作树")
         }
     }
 
@@ -595,6 +736,8 @@ pub(super) enum ClientShellOverlay {
     ContextMenu(ClientContextMenuOverlay),
     GlobalMenu(ClientGlobalMenuOverlay),
     Settings(ClientSettingsOverlay),
+    AcpTabPicker(ClientAcpTabPicker),
+    AcpTabControls(ClientAcpTabControls),
 }
 
 impl ClientShellOverlay {
@@ -613,12 +756,15 @@ impl ClientShellOverlay {
             Self::ContextMenu(_) => ClientShellOverlayKind::ContextMenu,
             Self::GlobalMenu(_) => ClientShellOverlayKind::GlobalMenu,
             Self::Settings(_) => ClientShellOverlayKind::Settings,
+            Self::AcpTabPicker(_) => ClientShellOverlayKind::AcpTabPicker,
+            Self::AcpTabControls(_) => ClientShellOverlayKind::AcpTabControls,
         }
     }
 }
 
 #[derive(Debug)]
 pub(super) enum PendingEndpointKind {
+    CreateWorkspaceMain,
     Generic,
     ProductAnnouncementDismiss {
         version: String,
@@ -858,6 +1004,8 @@ pub(super) struct ClientCopyModeState {
 }
 
 pub(crate) struct ClientShellState {
+    #[cfg(windows)]
+    pub(super) workspace_folder: Option<super::workspace_open::FolderRequest>,
     pub(super) machine_diagnostics: super::machine_diagnostics::MachineDiagnostics,
     pub(super) config: ClientShellConfig,
     pub(super) snapshot: Option<Box<ClientShellSnapshot>>,
@@ -884,6 +1032,7 @@ pub(crate) struct ClientShellState {
     pub(super) collapsed_groups: HashSet<String>,
     pub(super) remote_collapsed_groups: HashMap<ClientEndpointId, HashSet<String>>,
     pub(super) workspace_scroll: usize,
+    pub(super) outputs: super::outputs::OutputPanel,
     pub(super) agent_scroll: usize,
     pub(super) pending_agent_reveal: Option<(ClientEndpointId, String)>,
     pub(super) tab_scroll: usize,
@@ -1016,7 +1165,7 @@ impl ClientShellState {
             .sidebar_section_split
             .filter(|split| split.is_finite())
             .map(|split| split.clamp(0.1, 0.9))
-            .unwrap_or(0.5);
+            .unwrap_or(0.44);
         if let Some(sort) = preferences.agent_panel_sort {
             config.agent_panel_sort = sort;
         }
@@ -1031,6 +1180,8 @@ impl ClientShellState {
                 .extend(saved.collapsed_groups);
         }
         Self {
+            #[cfg(windows)]
+            workspace_folder: None,
             machine_diagnostics: Default::default(),
             config,
             snapshot: None,
@@ -1058,6 +1209,7 @@ impl ClientShellState {
             collapsed_groups: preferences.collapsed_groups.into_iter().collect(),
             remote_collapsed_groups,
             workspace_scroll: 0,
+            outputs: Default::default(),
             agent_scroll: 0,
             pending_agent_reveal: None,
             tab_scroll: 0,
@@ -1226,6 +1378,7 @@ impl ClientShellState {
             self.sidebar_collapsed,
             self.focused_tab_count(),
             self.sidebar_width,
+            self.outputs.collapsed,
         )
     }
 
@@ -1587,6 +1740,12 @@ impl ClientShellState {
             }
         }
         self.snapshot = Some(snapshot);
+        if self.config.acp_profile && self.active_endpoint_id.is_local()
+            && matches!(self.overlay, Some(ClientShellOverlay::Onboarding))
+        {
+            self.open_settings_overlay();
+            self.select_settings_section(ClientSettingsSection::AcpLanguage, &mut ClientShellInput::default());
+        }
         self.reconcile_pending_workspace_highlight();
         let pending_surface = self.pending_pane_surface.take();
         if let Some(surface) = pending_surface {
@@ -1609,6 +1768,48 @@ impl ClientShellState {
 
     pub(crate) fn has_presented_surface(&self) -> bool {
         self.pane_surface.is_some()
+    }
+
+    #[cfg(windows)]
+    pub(in crate::client) fn chrome_popup_rect(&self) -> Option<Rect> {
+        self.hits.chrome_popup
+    }
+
+    #[cfg(windows)]
+    pub(in crate::client) fn appearance_prompt_input_row(
+        &self,
+        cursor: Option<&crate::protocol::CursorState>,
+    ) -> Option<Rect> {
+        if !matches!(&self.overlay, Some(ClientShellOverlay::Settings(settings))
+            if settings.section == ClientSettingsSection::Theme && settings.appearance_editor.prompt.is_some())
+        {
+            return None;
+        }
+        let popup = self.hits.settings_popup;
+        let cursor = cursor.filter(|cursor| super::contains(popup, (cursor.x, cursor.y)))?;
+        Some(Rect::new(popup.x + 1, cursor.y, popup.width.saturating_sub(2), 1))
+    }
+
+    #[cfg(windows)]
+    pub(in crate::client) fn indicator_preview_rows(&self) -> Option<Rect> {
+        if !matches!(&self.overlay, Some(ClientShellOverlay::Settings(settings))
+            if settings.section == ClientSettingsSection::Indicators)
+        {
+            return None;
+        }
+        self.hits.settings_choices.iter().map(|(row, _)| *row)
+            .reduce(|first, next| first.union(next))
+    }
+
+    #[cfg(windows)]
+    pub(in crate::client) fn workspace_host_frame_key(&self) -> Option<(&str, &str)> {
+        let snapshot = self.snapshot.as_ref()?;
+        let surface = self.pane_surface.as_ref()?;
+        // Do not consume the switch on a placeholder frame while a new pane is starting.
+        if surface.boot_id != snapshot.boot_id || surface.projection_revision != snapshot.revision {
+            return None;
+        }
+        Some((snapshot.boot_id.as_str(), snapshot.focused_workspace_id.as_deref()?))
     }
 
     pub(crate) fn set_pane_surface(&mut self, surface: PaneSurfaceFrame) {
@@ -1825,7 +2026,7 @@ impl ClientShellState {
             return false;
         }
         self.copy_feedback = Some(crate::app::state::CopyFeedback {
-            message: "copied to clipboard".to_owned(),
+            message: crate::i18n::tr("copied to clipboard", "已复制到剪贴板").to_owned(),
         });
         self.copy_feedback_deadline = Some(now + std::time::Duration::from_secs(2));
         true

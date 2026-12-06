@@ -1,5 +1,6 @@
 use super::render::{display_width, put_right_text, put_text, ShellRenderState};
 use super::*;
+use crate::i18n::tr;
 
 fn collapsed_groups_for_endpoint<'a>(
     state: &'a ShellRenderState<'_>,
@@ -21,7 +22,8 @@ pub(super) fn render_collapsed(
 ) {
     let palette = &config.palette;
     super::render::render_sidebar_background(buffer, area, palette);
-    let (workspace_area, divider_y, detail_area) = super::sidebar::collapsed_sidebar_sections(area);
+    let (workspace_area, divider_y, detail_area) = super::sidebar::collapsed_sidebar_sections(area, state.sidebar_section_split);
+    hits.workspace_body = workspace_area;
     let mut total_rows = 0usize;
     let mut selected_row = None;
     let reveal = std::mem::take(state.reveal_navigation_workspace);
@@ -208,10 +210,11 @@ pub(super) fn render_collapsed(
     }
     super::endpoint_agents::render_collapsed(
         buffer,
-        detail_area,
+        Rect::new(detail_area.x, detail_area.y, detail_area.width, detail_area.height.saturating_sub(1)),
         state.endpoints,
         state.active_endpoint_id,
         config,
+        state.agent_scroll,
         hits,
     );
     hits.sidebar_toggle = if area.is_empty() || workspace_area.width == 0 {
@@ -253,15 +256,16 @@ pub(super) fn render_expanded(
         crate::ui::expanded_sidebar_sections(area, state.sidebar_section_split);
     hits.sidebar_section_divider =
         crate::ui::sidebar_section_divider_rect(area, state.sidebar_section_split);
-    put_text(
+    super::sidebar::render_workspace_controls(
         buffer,
-        workspace_area.x,
-        workspace_area.y,
-        workspace_area.width,
-        " machines",
-        Style::default()
-            .fg(palette.overlay0)
-            .add_modifier(Modifier::BOLD),
+        workspace_area,
+        area,
+        tr(" machines", " 机器"),
+        Some(active_endpoint_label(state)),
+        state.active_endpoint_id.is_local(),
+        active_snapshot.is_some_and(super::global_menu::global_menu_attention),
+        config,
+        hits,
     );
 
     let empty_collapsed_groups = HashSet::new();
@@ -296,9 +300,7 @@ pub(super) fn render_expanded(
         workspace_area.x,
         workspace_area.y.saturating_add(WORKSPACE_HEADER_ROWS),
         workspace_area.width,
-        workspace_area
-            .height
-            .saturating_sub(WORKSPACE_HEADER_ROWS + 1),
+        workspace_area.height.saturating_sub(WORKSPACE_HEADER_ROWS + 1),
     );
     hits.workspace_body = body;
     let row_heights = rows
@@ -516,46 +518,14 @@ pub(super) fn render_expanded(
         super::scroll::render_list_scrollbar(buffer, track, metrics, palette);
     }
 
-    let footer_y = workspace_area.bottom().saturating_sub(1);
-    if config.mouse_capture {
-        let label = format!(" new · {}", active_endpoint_label(state));
-        hits.new_workspace = Rect::new(
-            workspace_area.x,
-            footer_y,
-            display_width(&label).min(workspace_area.width),
-            u16::from(workspace_area.height > 0),
-        );
-        put_text(
-            buffer,
-            workspace_area.x,
-            footer_y,
-            workspace_area.width,
-            &label,
-            Style::default().fg(palette.overlay0),
-        );
-        let attention = active_snapshot.is_some_and(super::global_menu::global_menu_attention);
-        let width = if attention { 8 } else { 6 }.min(workspace_area.width);
-        hits.global_launcher = Rect::new(
-            workspace_area.right().saturating_sub(width),
-            footer_y,
-            width,
-            1,
-        );
-        put_right_text(
-            buffer,
-            workspace_area,
-            footer_y,
-            if attention { "● menu" } else { "menu" },
-            Style::default().fg(if attention {
-                palette.accent
-            } else {
-                palette.overlay0
-            }),
-        );
-    }
     super::endpoint_agents::render_expanded(
         buffer,
-        detail_area,
+        Rect::new(
+            detail_area.x,
+            detail_area.y,
+            detail_area.width,
+            detail_area.height.saturating_sub(1),
+        ),
         active_snapshot.and_then(|snapshot| snapshot.agent_view_label.as_deref()),
         state.endpoints,
         state.active_endpoint_id,
@@ -584,7 +554,7 @@ fn active_endpoint_label<'a>(state: &'a ShellRenderState<'_>) -> &'a str {
         .endpoints
         .iter()
         .find(|endpoint| &endpoint.endpoint_id == state.active_endpoint_id)
-        .map_or("Local", |endpoint| endpoint.label.as_str())
+        .map_or(tr("Local", "本机"), |endpoint| endpoint.display_label())
 }
 
 fn render_endpoint_row(
@@ -606,9 +576,9 @@ fn render_endpoint_row(
         state
     };
     let signal = if auth.required_for(endpoint) {
-        "! auth".to_owned()
+        tr("! auth", "! 需认证").to_owned()
     } else if endpoint.status == ClientEndpointStatus::Attention {
-        "! error".to_owned()
+        tr("! error", "! 错误").to_owned()
     } else if endpoint.endpoint_id.is_local() {
         String::new()
     } else if state.is_empty() {
@@ -622,7 +592,7 @@ fn render_endpoint_row(
         rect.x,
         rect.y,
         rect.width.saturating_sub(signal_width.saturating_add(1)),
-        &format!(" {marker} {}", endpoint.label),
+        &format!(" {marker} {}", endpoint.display_label()),
         Style::default()
             .fg(
                 if matches!(endpoint.status, ClientEndpointStatus::Disabled) {

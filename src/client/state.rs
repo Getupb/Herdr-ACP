@@ -72,6 +72,14 @@ pub(super) struct ClientState {
         Option<(crossterm::event::KeyCode, crossterm::event::KeyModifiers)>,
     pub(super) redraw_on_focus_gained: bool,
     pub(super) repaint_pending: bool,
+    #[cfg(windows)]
+    pub(super) windows_host_workspace: Option<(String, String)>,
+    #[cfg(windows)]
+    pub(super) windows_indicator_preview: Option<ratatui::layout::Rect>,
+    #[cfg(windows)]
+    pub(super) windows_chrome_popup: Option<ratatui::layout::Rect>,
+    #[cfg(windows)]
+    pub(super) windows_appearance_prompt: Option<ratatui::layout::Rect>,
     /// During a source-off-first handoff the currently blitted frame remains authoritative until
     /// an acknowledged target snapshot/surface pair commits.
     pub(super) presentation_frozen: bool,
@@ -136,6 +144,14 @@ impl ClientState {
             remote_image_paste_key: None,
             redraw_on_focus_gained: false,
             repaint_pending: false,
+            #[cfg(windows)]
+            windows_host_workspace: None,
+            #[cfg(windows)]
+            windows_indicator_preview: None,
+            #[cfg(windows)]
+            windows_chrome_popup: None,
+            #[cfg(windows)]
+            windows_appearance_prompt: None,
             presentation_frozen: false,
             deferred_local_activation: None,
             draw_host_cursor: false,
@@ -575,6 +591,49 @@ impl ClientState {
         } else {
             frame_data
         };
+        #[cfg(windows)]
+        let new_workspace = self.shell.as_ref()
+            .and_then(shell::ClientShellState::workspace_host_frame_key)
+            .filter(|&(boot_id, workspace_id)| {
+                self.windows_host_workspace.as_ref().is_none_or(|(old_boot, old_workspace)|
+                    old_boot != boot_id || old_workspace != workspace_id)
+            })
+            .map(|(boot_id, workspace_id)| (boot_id.to_owned(), workspace_id.to_owned()));
+        #[cfg(windows)]
+        if new_workspace.is_some() {
+            // Keep the legacy Windows workaround limited to workspace switches.
+            self.blit_encoder = render_ansi::BlitEncoder::new();
+        }
+        #[cfg(windows)]
+        let next_preview = self.shell.as_ref().and_then(shell::ClientShellState::indicator_preview_rows);
+        #[cfg(windows)]
+        let next_popup = self.shell.as_ref().and_then(shell::ClientShellState::chrome_popup_rect);
+        #[cfg(windows)]
+        let next_prompt = self.shell.as_ref()
+            .and_then(|shell| shell.appearance_prompt_input_row(frame_data.cursor.as_ref()));
+        #[cfg(windows)]
+        let refresh = [
+            next_prompt,
+            self.windows_appearance_prompt.filter(|old| Some(*old) != next_prompt),
+            self.windows_chrome_popup.filter(|old| Some(*old) != next_popup),
+            self.windows_indicator_preview.filter(|old| Some(*old) != next_preview),
+        ].into_iter().flatten().reduce(|a, b| a.union(b));
+
+        #[cfg(windows)]
+        let encoded = if let Some(rect) = refresh {
+            // An ambiguous-width icon can leave pixels in a neighboring cell
+            // that compares unchanged. Repaint only the editor row or retired
+            // overlay area, with final cells, without erasing the viewport.
+            self.blit_encoder.encode_refreshing_rect(
+                &frame_data, self.repaint_pending, self.draw_host_cursor, rect,
+            )
+        } else if self.draw_host_cursor {
+            self.blit_encoder
+                .encode_with_suppressed_visible_cursor(&frame_data, self.repaint_pending)
+        } else {
+            self.blit_encoder.encode(&frame_data, self.repaint_pending)
+        };
+        #[cfg(not(windows))]
         let encoded = if self.draw_host_cursor {
             self.blit_encoder
                 .encode_with_suppressed_visible_cursor(&frame_data, self.repaint_pending)
@@ -587,6 +646,16 @@ impl ClientState {
             return false;
         }
         self.blit_encoder.commit(frame_data, encoded);
+        #[cfg(windows)]
+        if new_workspace.is_some() {
+            self.windows_host_workspace = new_workspace;
+        }
+        #[cfg(windows)]
+        {
+            self.windows_indicator_preview = next_preview;
+            self.windows_chrome_popup = next_popup;
+            self.windows_appearance_prompt = next_prompt;
+        }
         self.repaint_pending = false;
         true
     }
@@ -857,4 +926,56 @@ mod native_cleanup_tests {
             1
         );
     }
+}
+
+
+#[cfg(all(test, windows))]
+#[test]
+fn leaving_status_previews_repaints_only_the_retired_rows_without_a_screen_clear() {
+    use ratatui::{buffer::Buffer, layout::Rect};
+
+    let mut state = ClientState::test_new();
+    let mut buffer = Buffer::empty(Rect::new(0, 0, 8, 5));
+    buffer[(0, 0)].set_symbol("K"); // An unrelated pane cell.
+    let frame = crate::protocol::FrameData::from_ratatui_buffer(&buffer, None);
+    let mut output = Vec::new();
+    assert!(state.try_present_frame_to(&mut output, frame.clone()));
+    output.clear();
+
+    state.windows_indicator_preview = Some(Rect::new(2, 1, 3, 2));
+    assert!(state.try_present_frame_to(&mut output, frame.clone()));
+    let text = String::from_utf8(output.clone()).unwrap();
+    assert!(!text.contains("\x1b[2J"));
+    assert!(text.contains("\x1b[2;3H"));
+    assert!(text.contains("\x1b[3;3H   "));
+    assert!(!text.contains('K'));
+    assert!(!text.contains("\x1b[4;3H"));
+
+    output.clear();
+    assert!(state.try_present_frame_to(&mut output, frame));
+    assert!(!output.windows(6).any(|bytes| bytes == b"\x1b[2;3H"));
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn closing_menu_repaints_its_retired_rectangle_without_clearing_the_viewport() {
+    use ratatui::{buffer::Buffer, layout::Rect};
+
+    let mut state = ClientState::test_new();
+    let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 8));
+    buffer[(0, 0)].set_symbol("W");
+    let frame = crate::protocol::FrameData::from_ratatui_buffer(&buffer, None);
+    let mut output = Vec::new();
+    assert!(state.try_present_frame_to(&mut output, frame.clone()));
+    output.clear();
+    state.windows_chrome_popup = Some(Rect::new(1, 4, 3, 2));
+    assert!(state.try_present_frame_to(&mut output, frame.clone()));
+    let text = std::str::from_utf8(&output).unwrap();
+    assert!(!text.contains("\x1b[2J"));
+    assert!(text.contains("\x1b[5;2H"));
+    assert!(text.contains("\x1b[6;2H"));
+    assert!(!text.contains('W'));
+    output.clear();
+    assert!(state.try_present_frame_to(&mut output, frame));
+    assert!(!output.windows(6).any(|bytes| bytes == b"\x1b[5;2H"));
 }

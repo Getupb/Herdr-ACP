@@ -22,21 +22,21 @@ fn release_notes_inline_spans<'a>(
     while let Some(start) = remaining.find('`') {
         let (before, after_start) = remaining.split_at(start);
         if !before.is_empty() {
-            width += before.chars().count();
+            width += super::text::display_width(before);
             spans.push(Span::styled(before.to_string(), base_style));
         }
 
         let after_start = &after_start[1..];
         let Some(end) = after_start.find('`') else {
             let literal = format!("`{after_start}");
-            width += literal.chars().count();
+            width += super::text::display_width(&literal);
             spans.push(Span::styled(literal, base_style));
             remaining = "";
             break;
         };
 
         let (code, after_end) = after_start.split_at(end);
-        width += code.chars().count();
+        width += super::text::display_width(code);
         if !code.is_empty() {
             // Keep short config examples together when Paragraph wraps.
             // Snippets like `new_tab = "prefix+c"` read poorly when they
@@ -52,7 +52,7 @@ fn release_notes_inline_spans<'a>(
     }
 
     if !remaining.is_empty() {
-        width += remaining.chars().count();
+        width += super::text::display_width(remaining);
         spans.push(Span::styled(remaining.to_string(), base_style));
     }
 
@@ -83,7 +83,7 @@ pub(crate) fn release_notes_lines<'a>(body: &'a str, p: &Palette) -> Vec<(usize,
             let code_bg = p.surface1;
             let gutter_style = Style::default().fg(p.accent).bg(code_bg);
             let code_style = Style::default().fg(p.text).bg(code_bg);
-            let width = 2 + trimmed.chars().count();
+            let width = 2 + super::text::display_width(trimmed);
             let mut spans = vec![
                 Span::styled("▏", gutter_style),
                 Span::styled(" ", code_style),
@@ -106,7 +106,7 @@ pub(crate) fn release_notes_lines<'a>(body: &'a str, p: &Palette) -> Vec<(usize,
                 lines.push((0, Line::raw("")));
                 continue;
             }
-            let width = 1 + text.chars().count();
+            let width = 1 + super::text::display_width(&text);
             lines.push((
                 width,
                 Line::from(vec![
@@ -151,6 +151,7 @@ fn release_notes_preview_line_entries<'a>(
         .fg(p.accent)
         .bg(p.surface0)
         .add_modifier(Modifier::BOLD);
+    let title = crate::i18n::tr(" update ready", " 更新已就绪");
     let instruction = crate::update::update_install_instruction(install_command);
     let (instruction_width, mut instruction_spans) =
         release_notes_inline_spans(&instruction, text_style, inline_code_style);
@@ -158,14 +159,14 @@ fn release_notes_preview_line_entries<'a>(
 
     vec![
         (
-            15,
+            2 + super::text::display_width(title),
             Line::from(vec![
                 Span::raw(" "),
                 Span::styled(
                     "●",
                     Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(" update ready", title_style),
+                Span::styled(title, title_style),
             ]),
         ),
         (instruction_width + 1, Line::from(instruction_spans)),
@@ -260,6 +261,15 @@ mod tests {
     use super::*;
     use crate::app::state::Palette;
 
+    #[test]
+    fn inline_code_and_chinese_release_notes_count_terminal_cells() {
+        let p = Palette::terminal_dark();
+        let lines = release_notes_lines("### 功能\n- 切换 `语言`\n```\n示例\n```", &p);
+        for (width, line) in lines {
+            assert_eq!(width, line.width());
+        }
+    }
+
     fn line_text(line: &Line<'_>) -> String {
         line.spans
             .iter()
@@ -269,7 +279,7 @@ mod tests {
 
     #[test]
     fn release_notes_inline_code_spans_are_styled_without_backticks() {
-        let palette = Palette::catppuccin();
+        let palette = Palette::terminal_dark();
         let lines = release_notes_lines("- `herdr pane run ...` now works", &palette);
 
         assert_eq!(lines.len(), 1);
@@ -281,7 +291,7 @@ mod tests {
 
     #[test]
     fn release_notes_config_inline_code_uses_nonbreaking_spaces() {
-        let palette = Palette::catppuccin();
+        let palette = Palette::terminal_dark();
         let lines = release_notes_lines("- After: `new_tab = \"prefix+c\"`", &palette);
 
         assert_eq!(lines.len(), 1);
@@ -297,7 +307,7 @@ mod tests {
 
     #[test]
     fn release_notes_preview_lines_show_update_steps() {
-        let palette = Palette::catppuccin();
+        let palette = Palette::terminal_dark();
         let lines = release_notes_preview_line_entries("herdr update", &palette)
             .into_iter()
             .map(|(_, line)| line)
@@ -318,7 +328,7 @@ mod tests {
 
     #[test]
     fn release_notes_preview_display_is_part_of_the_scrollable_notes_body() {
-        let palette = Palette::catppuccin();
+        let palette = Palette::terminal_dark();
         let notes = ReleaseNotesState {
             version: "0.6.6".into(),
             body: "### Added\n- One".into(),
@@ -340,7 +350,7 @@ mod tests {
 
     #[test]
     fn release_notes_fenced_code_blocks_render_as_preformatted_lines() {
-        let palette = Palette::catppuccin();
+        let palette = Palette::terminal_dark();
         let lines = release_notes_lines(
             "### Fixed\n```bash\njust check\n- not a bullet\n```\n- after",
             &palette,
@@ -359,7 +369,7 @@ mod tests {
 
     #[test]
     fn release_notes_fenced_code_blocks_preserve_blank_lines() {
-        let palette = Palette::catppuccin();
+        let palette = Palette::terminal_dark();
         let lines = release_notes_lines("```\nfirst\n\nsecond\n```", &palette);
 
         assert_eq!(lines.len(), 3);

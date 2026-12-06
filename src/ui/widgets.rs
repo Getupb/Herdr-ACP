@@ -76,14 +76,14 @@ pub(crate) fn modal_stack_areas(
 }
 
 fn action_button_width(hint: Option<&str>, label: &str) -> u16 {
-    match hint {
-        Some(hint) => format!(" {hint} {label} ").chars().count() as u16,
-        None => format!(" {label} ").chars().count() as u16,
-    }
+    let hint_width = hint.map_or(0, |s| super::text::display_width(s) + 1);
+    (2 + hint_width + super::text::display_width(label))
+        .try_into()
+        .unwrap_or(u16::MAX)
 }
 
 pub(crate) fn close_button_rect(area: Rect) -> Rect {
-    let width = action_button_width(Some("esc"), "close");
+    let width = action_button_width(Some("esc"), crate::i18n::tr("close", "关闭")).min(area.width);
     Rect::new(area.x + area.width.saturating_sub(width), area.y, width, 1)
 }
 
@@ -91,7 +91,19 @@ pub(crate) fn continue_button_rect(area: Rect) -> Rect {
     Rect::new(
         area.x,
         area.y,
-        action_button_width(Some("↵"), "continue"),
+        action_button_width(Some("↵"), crate::i18n::tr("continue", "继续")).min(area.width),
         1,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn button_hitbox_matches_chinese_terminal_cells() {
+        assert_eq!(action_button_width(Some("esc"), "关闭"), 10);
+        assert_eq!(action_button_width(None, "继续"), 6);
+        assert_eq!(action_button_width(Some("esc"), "close"), 11);
+    }
 }

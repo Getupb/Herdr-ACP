@@ -1,10 +1,19 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
+mod outputs;
+mod appearance;
+mod appearance_image;
+mod acp_settings;
+mod acp_tab_picker;
+mod acp_tab_controls;
+use acp_tab_controls::{AcpPromptTarget, ClientAcpTabControls};
+use acp_tab_picker::ClientAcpTabPicker;
 mod actions;
 mod agent_sidebar;
 mod aggregate_navigation;
 mod machine_diagnostics;
 mod workspace_navigation;
+mod workspace_open;
 use workspace_navigation::{PendingWorkspaceHighlight, WorkspaceNavigationTarget};
 mod composition;
 mod config;
@@ -28,6 +37,7 @@ mod notification_policy;
 mod notifications;
 mod overlay_input;
 mod preferences;
+mod prompt_theme;
 mod render;
 mod scroll;
 mod settings;
@@ -211,6 +221,35 @@ fn status_priority(status: crate::api::schema::AgentStatus) -> u8 {
     }
 }
 
+
+fn legacy_main_tab_id<'a>(
+    snapshot: &'a ClientShellSnapshot,
+    workspace: &str,
+    acp_tabs: bool,
+) -> Option<&'a str> {
+    if !acp_tabs {
+        return None;
+    }
+    let is_shared = |pane: &&crate::protocol::ClientShellPane| {
+        pane.workspace_id == workspace && pane.label.as_deref() == Some("ACP Team Console")
+    };
+    let mut panes = snapshot.panes.iter().filter(is_shared);
+    if panes.clone().any(|pane| {
+        snapshot.tabs.iter().any(|tab| tab.tab_id == pane.tab_id && tab.label == "main")
+    }) {
+        return None;
+    }
+    panes.clone().find(|pane| pane.focused).or_else(|| panes.next()).map(|pane| pane.tab_id.as_str())
+}
+
+fn client_tab_title<'a>(tab: &'a ClientShellTab, legacy_main_tab: Option<&str>) -> &'a str {
+    if !tab.custom_label && legacy_main_tab == Some(tab.tab_id.as_str()) {
+        "main"
+    } else {
+        tab.label.as_str()
+    }
+}
+
 fn status_text(status: crate::api::schema::AgentStatus) -> &'static str {
     use crate::api::schema::AgentStatus;
     match status {
@@ -219,6 +258,18 @@ fn status_text(status: crate::api::schema::AgentStatus) -> &'static str {
         AgentStatus::Done => "done",
         AgentStatus::Idle => "idle",
         AgentStatus::Unknown => "unknown",
+    }
+}
+
+fn localized_status_text(status: crate::api::schema::AgentStatus) -> &'static str {
+    use crate::api::schema::AgentStatus;
+    use crate::i18n::tr;
+    match status {
+        AgentStatus::Working => tr("working", "运行中"),
+        AgentStatus::Blocked => tr("blocked", "等待处理"),
+        AgentStatus::Done => tr("done", "已完成"),
+        AgentStatus::Idle => tr("idle", "空闲"),
+        AgentStatus::Unknown => tr("unknown", "未知"),
     }
 }
 

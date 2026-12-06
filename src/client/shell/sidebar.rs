@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 use ratatui::{
     text::Line,
     widgets::{Paragraph, Widget},
@@ -26,6 +27,7 @@ pub(in crate::client::shell) fn workspace_active_background(
 
 pub(in crate::client::shell) fn collapsed_sidebar_sections(
     area: Rect,
+    split: f32,
 ) -> (Rect, Option<u16>, Rect) {
     let content = Rect::new(area.x, area.y, area.width.saturating_sub(1), area.height);
     if content.is_empty() {
@@ -34,7 +36,9 @@ pub(in crate::client::shell) fn collapsed_sidebar_sections(
     if content.height < 7 {
         return (content, None, Rect::default());
     }
-    let workspace_height = content.height.div_ceil(2);
+    let available = content.height - 1;
+    let workspace_height = ((available as f32) * split).round() as u16;
+    let workspace_height = workspace_height.clamp(2, available - 2);
     let divider_y = content.y + workspace_height;
     let detail_height = content.height.saturating_sub(workspace_height + 1);
     (
@@ -49,23 +53,48 @@ pub(crate) fn render_collapsed_sidebar(
     area: Rect,
     snapshot: &ClientShellSnapshot,
     config: &ClientShellConfig,
-    selected_workspace_id: Option<&str>,
+    state: &mut ShellRenderState<'_>,
     hits: &mut ShellHitMap,
 ) {
+    let selected_workspace_id = state.selected_workspace_id.map(|target| target.workspace_id.as_str());
     let palette = &config.palette;
     let selection_background = workspace_selection_background(palette);
     let active_background = workspace_active_background(palette, selected_workspace_id.is_some());
     render_sidebar_background(buffer, area, palette);
-    let (workspace_area, divider_y, detail_area) = collapsed_sidebar_sections(area);
+    let (workspace_area, divider_y, detail_area) = collapsed_sidebar_sections(area, state.sidebar_section_split);
+    hits.workspace_body = workspace_area;
+    let workspace_height = usize::from(workspace_area.height);
+    hits.workspace_max_scroll = snapshot.workspaces.len().saturating_sub(workspace_height);
+    *state.workspace_scroll = (*state.workspace_scroll).min(hits.workspace_max_scroll);
+    if workspace_height > 0 {
+        let reveal_navigation = std::mem::take(state.reveal_navigation_workspace);
+        let reveal_focus = std::mem::take(state.reveal_focused_workspace);
+        let reveal = if reveal_navigation {
+            selected_workspace_id
+        } else if reveal_focus {
+            snapshot.focused_workspace_id.as_deref()
+        } else {
+            None
+        };
+        if let Some(row) = snapshot.workspaces.iter().position(|ws| reveal == Some(ws.workspace_id.as_str())) {
+            if row < *state.workspace_scroll {
+                *state.workspace_scroll = row;
+            } else if row >= state.workspace_scroll.saturating_add(workspace_height) {
+                *state.workspace_scroll = row + 1 - workspace_height;
+            }
+        }
+    }
+    let start = *state.workspace_scroll;
     for (index, workspace) in snapshot
         .workspaces
         .iter()
-        .take(workspace_area.height as usize)
         .enumerate()
+        .skip(start)
+        .take(workspace_height)
     {
         let rect = Rect::new(
             workspace_area.x,
-            workspace_area.y + index as u16,
+            workspace_area.y + (index - start) as u16,
             workspace_area.width,
             1,
         );
@@ -127,11 +156,13 @@ pub(crate) fn render_collapsed_sidebar(
         detail_area.width,
         detail_area.height.saturating_sub(1),
     );
-    for (index, pane_id) in super::ordered_agent_pane_ids(snapshot, config.agent_panel_sort)
-        .into_iter()
-        .take(detail_content.height as usize)
-        .enumerate()
-    {
+    hits.agent_body = detail_content;
+    let agents = super::ordered_agent_pane_ids(snapshot, config.agent_panel_sort);
+    let agent_height = usize::from(detail_content.height);
+    hits.agent_max_scroll = agents.len().saturating_sub(agent_height);
+    *state.agent_scroll = (*state.agent_scroll).min(hits.agent_max_scroll);
+    let start = *state.agent_scroll;
+    for (index, pane_id) in agents.into_iter().enumerate().skip(start).take(agent_height) {
         let Some(agent) = snapshot
             .agents
             .iter()
@@ -141,7 +172,7 @@ pub(crate) fn render_collapsed_sidebar(
         };
         let rect = Rect::new(
             detail_content.x,
-            detail_content.y + index as u16,
+            detail_content.y + (index - start) as u16,
             detail_content.width,
             1,
         );
@@ -196,6 +227,120 @@ pub(crate) fn render_collapsed_sidebar(
     );
 }
 
+pub(in crate::client::shell) fn render_workspace_controls(
+    buffer: &mut Buffer,
+    workspace_area: Rect,
+    sidebar: Rect,
+    heading: &str,
+    new_on: Option<&str>,
+    show_open: bool,
+    attention: bool,
+    config: &ClientShellConfig,
+    hits: &mut ShellHitMap,
+) {
+    if workspace_area.is_empty() {
+        return;
+    }
+    let palette = &config.palette;
+    let title_width = display_width(heading);
+    let controls_width = if config.mouse_capture {
+        let short = tr("new", "新建");
+        let open = tr("open", "打开");
+        let available = workspace_area.width.saturating_sub(title_width + 1);
+        let open_width = display_width(open);
+        let show_open = show_open && available >= display_width(short) + open_width + 2;
+        let available = available.saturating_sub(if show_open { open_width + 2 } else { 0 });
+        let label = new_on
+            .map(|host| format!("{short} · {host}"))
+            .filter(|label| display_width(label) <= available);
+        let label = label
+            .as_deref()
+            .unwrap_or(if display_width(short) <= available {
+                short
+            } else {
+                tr("N", "新")
+            });
+        let width = display_width(label).min(workspace_area.width);
+        let rect = Rect::new(
+            workspace_area.right().saturating_sub(width),
+            workspace_area.y,
+            width,
+            1,
+        );
+        put_text(
+            buffer,
+            rect.x,
+            rect.y,
+            rect.width,
+            label,
+            Style::default()
+                .fg(palette.accent)
+                .add_modifier(Modifier::BOLD),
+        );
+        hits.new_workspace = rect;
+        if show_open {
+            let open_rect = Rect::new(rect.x.saturating_sub(open_width + 2), rect.y, open_width, 1);
+            put_text(buffer, open_rect.x, open_rect.y, open_rect.width, open,
+                Style::default().fg(palette.accent).add_modifier(Modifier::BOLD));
+            hits.open_workspace = open_rect;
+        }
+        width + if show_open { open_width + 2 } else { 0 }
+    } else {
+        0
+    };
+    put_text(
+        buffer,
+        workspace_area.x,
+        workspace_area.y,
+        workspace_area
+            .width
+            .saturating_sub(controls_width + u16::from(controls_width > 0)),
+        heading,
+        Style::default()
+            .fg(palette.overlay0)
+            .add_modifier(Modifier::BOLD),
+    );
+
+    // Keep the settings launcher on the physical bottom-left of the sidebar,
+    // clear of the collapse control and border on the right.
+    let footer_width = sidebar.width.saturating_sub(2);
+    if config.mouse_capture && footer_width > 0 {
+        let label = tr("menu", "菜单");
+        let full_width = display_width(label) + u16::from(attention) * 2;
+        let y = sidebar.bottom().saturating_sub(1);
+        let mut x = sidebar.x;
+        if full_width <= footer_width {
+            if attention {
+                put_text(buffer, x, y, 2, "● ", Style::default().fg(palette.accent));
+                x += 2;
+            }
+            put_text(
+                buffer,
+                x,
+                y,
+                display_width(label),
+                label,
+                Style::default().fg(palette.overlay0),
+            );
+            hits.global_launcher = Rect::new(sidebar.x, y, full_width, 1);
+        } else {
+            put_text(
+                buffer,
+                x,
+                y,
+                1,
+                "⚙",
+                Style::default().fg(if attention {
+                    palette.accent
+                } else {
+                    palette.overlay0
+                }),
+            );
+            hits.global_launcher = Rect::new(sidebar.x, y, 1, 1);
+        }
+    }
+}
+
 pub(crate) fn render_sidebar(
     buffer: &mut Buffer,
     area: Rect,
@@ -215,15 +360,16 @@ pub(crate) fn render_sidebar(
         crate::ui::expanded_sidebar_sections(area, state.sidebar_section_split);
     hits.sidebar_section_divider =
         crate::ui::sidebar_section_divider_rect(area, state.sidebar_section_split);
-    put_text(
+    render_workspace_controls(
         buffer,
-        workspace_area.x,
-        workspace_area.y,
-        workspace_area.width,
-        " spaces",
-        Style::default()
-            .fg(palette.overlay0)
-            .add_modifier(Modifier::BOLD),
+        workspace_area,
+        area,
+        tr(" spaces", " 工作区"),
+        None,
+        true,
+        super::super::global_menu::global_menu_attention(snapshot),
+        config,
+        hits,
     );
 
     let entries = workspace_entries(snapshot, state.collapsed_groups);
@@ -231,9 +377,7 @@ pub(crate) fn render_sidebar(
         workspace_area.x,
         workspace_area.y.saturating_add(WORKSPACE_HEADER_ROWS),
         workspace_area.width,
-        workspace_area
-            .height
-            .saturating_sub(WORKSPACE_HEADER_ROWS + 1),
+        workspace_area.height.saturating_sub(WORKSPACE_HEADER_ROWS + 1),
     );
     hits.workspace_body = body;
     let row_heights = entries
@@ -363,7 +507,7 @@ pub(crate) fn render_sidebar(
 
     if let Some(row) = state.workspace_drop_indicator_row.filter(|row| {
         *row >= workspace_area.y.saturating_add(1)
-            && *row < workspace_area.bottom().saturating_sub(1)
+            && *row < workspace_area.bottom()
     }) {
         put_text(
             buffer,
@@ -375,64 +519,14 @@ pub(crate) fn render_sidebar(
         );
     }
 
-    let footer_y = workspace_area.bottom().saturating_sub(1);
-    if config.mouse_capture {
-        hits.new_workspace = Rect::new(
-            workspace_area.x,
-            footer_y,
-            5.min(workspace_area.width),
-            u16::from(workspace_area.height > 0),
-        );
-        put_text(
-            buffer,
-            workspace_area.x,
-            footer_y,
-            workspace_area.width,
-            " new",
-            Style::default().fg(palette.overlay0),
-        );
-        let attention = super::super::global_menu::global_menu_attention(snapshot);
-        let launcher_width = if attention { 8 } else { 6 }.min(workspace_area.width);
-        hits.global_launcher = Rect::new(
-            workspace_area.right().saturating_sub(launcher_width),
-            footer_y,
-            launcher_width,
-            1,
-        );
-        if attention {
-            let start_x = workspace_area.right().saturating_sub(6);
-            put_text(
-                buffer,
-                start_x,
-                footer_y,
-                2,
-                "● ",
-                Style::default()
-                    .fg(palette.accent)
-                    .add_modifier(Modifier::BOLD),
-            );
-            put_text(
-                buffer,
-                start_x.saturating_add(2),
-                footer_y,
-                4,
-                "menu",
-                Style::default().fg(palette.overlay0),
-            );
-        } else {
-            put_right_text(
-                buffer,
-                workspace_area,
-                footer_y,
-                "menu",
-                Style::default().fg(palette.overlay0),
-            );
-        }
-    }
-
     super::render_agent_panel(
         buffer,
-        detail_area,
+        Rect::new(
+            detail_area.x,
+            detail_area.y,
+            detail_area.width,
+            detail_area.height.saturating_sub(1),
+        ),
         snapshot,
         config,
         state.agent_scroll,
@@ -681,7 +775,7 @@ pub(in crate::client::shell) fn workspace_rows(
         crate::ui::SpaceTokenContext {
             workspace: label,
             branch: workspace.branch.as_deref(),
-            state_text: status_text(status),
+            state_text: localized_status_text(status),
             ahead_behind: workspace.git_ahead_behind,
             tokens: &token_values,
             suppress_git_details: indented,

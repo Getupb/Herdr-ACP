@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -52,6 +53,7 @@ pub(super) fn render_mobile_header(
     area: Rect,
     snapshot: &ClientShellSnapshot,
     config: &ClientShellConfig,
+    acp_tabs: bool,
     hits: &mut ShellHitMap,
 ) {
     if area.is_empty() {
@@ -69,7 +71,7 @@ pub(super) fn render_mobile_header(
     hits.mobile_switch = button;
     let status_width = button.x.saturating_sub(area.x).saturating_sub(1);
     let status = Rect::new(area.x, area.y, status_width, area.height);
-    render_header_status(buffer, status, snapshot, config);
+    render_header_status(buffer, status, snapshot, config, acp_tabs);
     render_header_button(buffer, button, snapshot, config);
 }
 
@@ -78,6 +80,7 @@ fn render_header_status(
     area: Rect,
     snapshot: &ClientShellSnapshot,
     config: &ClientShellConfig,
+    acp_tabs: bool,
 ) {
     if area.is_empty() {
         return;
@@ -94,12 +97,12 @@ fn render_header_status(
             area.x,
             area.y,
             area.width,
-            " no workspace",
+            tr(" no workspace", " 无工作区"),
             Style::default().fg(palette.text).bg(palette.panel_bg),
         );
         return;
     };
-    let tab_status = compact_tab_status(snapshot, workspace);
+    let tab_status = compact_tab_status(snapshot, workspace, acp_tabs);
     let tab_width = display_width(&tab_status).saturating_add(1).min(area.width);
     let name_width = area.width.saturating_sub(tab_width);
     put_text(
@@ -168,7 +171,7 @@ fn render_header_button(
         );
     }
     let label_y = if area.height > 1 { area.y + 1 } else { area.y };
-    let label = "switch";
+    let label = tr("switch", "切换");
     let label_width = display_width(label);
     put_text(
         buffer,
@@ -204,15 +207,16 @@ fn render_header_button(
 
 fn mobile_endpoint_state(status: ClientEndpointStatus) -> &'static str {
     match status {
-        ClientEndpointStatus::Connecting => "connecting",
-        ClientEndpointStatus::Online => "online",
-        ClientEndpointStatus::Reconnecting => "reconnecting",
-        ClientEndpointStatus::Attention => "attention",
-        ClientEndpointStatus::Disabled => "disabled",
+        ClientEndpointStatus::Connecting => tr("connecting", "连接中"),
+        ClientEndpointStatus::Online => tr("online", "在线"),
+        ClientEndpointStatus::Reconnecting => tr("reconnecting", "重新连接中"),
+        ClientEndpointStatus::Attention => tr("attention", "需处理"),
+        ClientEndpointStatus::Disabled => tr("disabled", "已禁用"),
     }
 }
 
-fn compact_tab_status(snapshot: &ClientShellSnapshot, workspace: &ClientShellWorkspace) -> String {
+fn compact_tab_status(snapshot: &ClientShellSnapshot, workspace: &ClientShellWorkspace, acp_tabs: bool) -> String {
+    let legacy_main = legacy_main_tab_id(snapshot, workspace.workspace_id.as_str(), acp_tabs);
     let tabs = snapshot
         .tabs
         .iter()
@@ -224,12 +228,17 @@ fn compact_tab_status(snapshot: &ClientShellSnapshot, workspace: &ClientShellWor
         .unwrap_or(0);
     let label = tabs
         .get(active)
-        .map(|tab| tab.label.as_str())
+        .map(|tab| client_tab_title(tab, legacy_main))
         .unwrap_or("1");
     if tabs.len() <= 1 {
-        format!("tab {label}")
+        format!("{} {label}", tr("tab", "标签页"))
     } else {
-        format!("tab {label} · {}/{}", active + 1, tabs.len())
+        format!(
+            "{} {label} · {}/{}",
+            tr("tab", "标签页"),
+            active + 1,
+            tabs.len()
+        )
     }
 }
 
@@ -241,10 +250,10 @@ fn render_agent_summary(
 ) {
     use crate::api::schema::AgentStatus;
     let counts = [
-        (AgentStatus::Blocked, "blocked"),
-        (AgentStatus::Done, "done"),
-        (AgentStatus::Working, "working"),
-        (AgentStatus::Idle, "idle"),
+        (AgentStatus::Blocked, tr("blocked", "待处理")),
+        (AgentStatus::Done, tr("done", "已完成")),
+        (AgentStatus::Working, tr("working", "工作中")),
+        (AgentStatus::Idle, tr("idle", "空闲")),
     ]
     .map(|(status, label)| {
         (
@@ -265,7 +274,7 @@ fn render_agent_summary(
             area.x,
             area.y,
             area.width,
-            " no agents",
+            tr(" no agents", " 无智能体"),
             Style::default()
                 .fg(config.palette.overlay1)
                 .bg(config.palette.panel_bg),
@@ -278,7 +287,7 @@ fn render_agent_summary(
             area.x,
             area.y,
             area.width,
-            " all idle",
+            tr(" all idle", " 全部空闲"),
             Style::default()
                 .fg(config.palette.overlay1)
                 .bg(config.palette.panel_bg),
@@ -407,7 +416,7 @@ pub(super) fn render_mobile_switcher(
         area.x,
         area.y,
         close.x.saturating_sub(area.x),
-        " switch",
+        tr(" switch", " 切换"),
         Style::default()
             .fg(palette.text)
             .bg(palette.panel_bg)
@@ -551,7 +560,7 @@ fn render_close_button(buffer: &mut Buffer, area: Rect, palette: &Palette) {
         label_x,
         area.y,
         area.width.saturating_sub(1),
-        "close",
+        tr("close", "关闭"),
         Style::default()
             .fg(palette.overlay1)
             .bg(palette.surface0)
@@ -583,7 +592,7 @@ fn mobile_items(
     let palette = &config.palette;
     let mut items = Vec::new();
     if endpoints.len() > 1 {
-        items.push(MobileItem::section("machines", palette));
+        items.push(MobileItem::section(tr("machines", "机器"), palette));
         for endpoint in endpoints {
             let background = palette.panel_bg;
             let (symbol, state, color) = endpoint_status_presentation(endpoint.status, palette);
@@ -593,7 +602,7 @@ fn mobile_items(
                         Span::styled("  ", Style::default().bg(background)),
                         Span::styled(symbol, Style::default().fg(color).bg(background)),
                         Span::styled(
-                            format!(" {}", endpoint.label),
+                            format!(" {}", endpoint.display_label()),
                             Style::default()
                                 .fg(palette.text)
                                 .bg(background)
@@ -618,13 +627,13 @@ fn mobile_items(
     let agent_view_label = snapshot.agent_view_label.as_deref();
     if !agents.is_empty() || agent_view_label.is_some() {
         let title = agent_view_label
-            .map(|label| format!("agents · {label}"))
-            .unwrap_or_else(|| "agents".to_owned());
+            .map(|label| format!("{} · {label}", tr("agents", "智能体")))
+            .unwrap_or_else(|| tr("agents", "智能体").to_owned());
         items.push(MobileItem::section(title, palette));
         if agents.is_empty() {
             items.push(MobileItem {
                 lines: vec![Line::from(Span::styled(
-                    "  no matching agents",
+                    tr("  no matching agents", "  无匹配的智能体"),
                     Style::default()
                         .fg(palette.overlay0)
                         .bg(palette.panel_bg)
@@ -652,7 +661,7 @@ fn mobile_items(
                 .as_deref()
                 .or(agent.name.as_deref())
                 .or(agent.agent.as_deref())
-                .unwrap_or("agent");
+                .unwrap_or(tr("agent", "智能体"));
             let primary = workspace
                 .map(|workspace| workspace.label.as_str())
                 .unwrap_or(agent_label);
@@ -663,8 +672,9 @@ fn mobile_items(
                 .iter()
                 .filter(|candidate| candidate.workspace_id == agent.workspace_id)
                 .count();
-            if let Some(tab) = tab.filter(|tab| tab.custom_label || workspace_tab_count > 1) {
-                detail.push(tab.label.clone());
+            let legacy_main = legacy_main_tab_id(endpoint.snapshot, agent.workspace_id.as_str(), endpoint.endpoint_id.is_local() && super::actions::acp_native_tabs_mode());
+            if let Some(tab) = tab.filter(|tab| tab.custom_label || workspace_tab_count > 1 || legacy_main == Some(tab.tab_id.as_str())) {
+                detail.push(client_tab_title(tab, legacy_main).to_owned());
             }
             let status_key = status_text(agent.agent_status);
             detail.push(
@@ -674,11 +684,7 @@ fn mobile_items(
                     .find(|(key, _)| key == status_key)
                     .map(|(_, label)| label.clone())
                     .unwrap_or_else(|| {
-                        if agent.agent_status == crate::api::schema::AgentStatus::Unknown {
-                            "idle".to_owned()
-                        } else {
-                            status_key.to_owned()
-                        }
+                        super::agent_sidebar::sidebar_status_text(agent.agent_status).to_owned()
                     }),
             );
             detail.push(agent_label.to_owned());
@@ -747,9 +753,9 @@ fn mobile_items(
         }
     }
 
-    items.push(MobileItem::section("spaces", palette));
+    items.push(MobileItem::section(tr("spaces", "工作区"), palette));
     items.push(MobileItem::action(
-        "  + new workspace",
+        tr("  + new workspace", "  + 新建工作区"),
         ClientMobileTarget::NewWorkspace,
         palette,
     ));
@@ -796,7 +802,7 @@ fn mobile_items(
             } else {
                 &workspace.label
             };
-            let branch = workspace.branch.as_deref().unwrap_or("shell");
+            let branch = workspace.branch.as_deref().unwrap_or(tr("shell", "终端"));
             let detail_prefix = if entry.indented {
                 if entry.last_child {
                     "       "
@@ -860,7 +866,7 @@ fn mobile_items(
                         crate::ui::truncate_end(
                             &format!(
                                 "{detail_prefix}{branch} · {}{stale_detail}",
-                                compact_tab_status(endpoint.snapshot, workspace)
+                                compact_tab_status(endpoint.snapshot, workspace, endpoint.endpoint_id.is_local() && super::actions::acp_native_tabs_mode())
                             ),
                             usize::from(content_width),
                         ),
@@ -880,9 +886,9 @@ fn mobile_items(
     }
 
     if let Some(workspace_id) = snapshot.focused_workspace_id.as_deref() {
-        items.push(MobileItem::section("tabs", palette));
+        items.push(MobileItem::section(tr("tabs", "标签页"), palette));
         items.push(MobileItem::action(
-            "  + new tab",
+            tr("  + new tab", "  + 新建标签页"),
             ClientMobileTarget::NewTab,
             palette,
         ));
@@ -897,10 +903,12 @@ fn mobile_items(
             } else {
                 palette.panel_bg
             };
-            let label = if tab.custom_label {
-                format!("{} · {}", index + 1, tab.label)
+            let legacy_main = legacy_main_tab_id(snapshot, workspace_id, active_endpoint_id.is_local() && super::actions::acp_native_tabs_mode());
+            let shown = client_tab_title(tab, legacy_main);
+            let label = if tab.custom_label || legacy_main == Some(tab.tab_id.as_str()) {
+                format!("{} · {shown}", index + 1)
             } else {
-                format!("tab {}", tab.label)
+                format!("{} {shown}", tr("tab", "标签页"))
             };
             let label = format!(
                 "  {}",
@@ -923,7 +931,7 @@ fn mobile_items(
         }
     }
 
-    items.push(MobileItem::section("menu", palette));
+    items.push(MobileItem::section(tr("menu", "菜单"), palette));
     for (index, (label, _)) in super::global_menu::global_menu_items(snapshot)
         .into_iter()
         .enumerate()

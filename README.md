@@ -1,3 +1,5 @@
+> **Herdr ACP v0.0.1** is an independent fork of [Herdr](https://github.com/herdrdev/herdr). It adds native ACP team coordination, CLI and ACP connection settings, agent tabs, an outputs sidebar, and English/Simplified Chinese UI. Use [the Windows setup guide](extensions/acp-team/README.zh-CN.md) and `Start-Herdr-ACP.cmd` for this fork. Upstream download and installer links below are for Herdr, not Herdr ACP.
+
 # herdr
 
 

@@ -281,7 +281,7 @@ rows = [[{ token = "workspace", rules = [{ equals = "long-workspace-name", fg = 
                 theme,
                 theme,
                 theme,
-                &super::super::Palette::catppuccin(),
+                &super::super::Palette::terminal_dark(),
                 width,
             );
             assert_eq!(spans.len(), 1);

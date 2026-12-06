@@ -248,10 +248,10 @@ description = "apply layout"
 
 ```toml
 [theme]
-name = "catppuccin"
+name = "terminal-dark"
 ```
 
-在[配置参考](/docs/config-reference/)中搜索 `theme.name` 可查看所有内置主题。如果想让 Herdr UI 颜色跟随宿主终端的 ANSI 调色板，请使用 `terminal`。
+Herdr 内置三个终端主题和六个印象主题。
 
 在 Unix 上，Herdr 还会在调整大小或收到 `SIGWINCH` 后重绘时重新读取宿主终端的颜色。如果主题切换器通过 OSC 更改终端颜色却不发送明暗通知，请在应用新调色板后执行 `kill -WINCH <client-pid>`。目标应是已连接的 Herdr 客户端，而不是服务器；现有窗格会继续运行。直接通过 `herdr terminal attach` 连接的会话会把调色板查询交给所连接的应用。
 
@@ -259,13 +259,13 @@ name = "catppuccin"
 
 ```toml
 [theme]
-name = "catppuccin"
+name = "terminal-dark"
 auto_switch = true
-light_name = "catppuccin-latte"
-dark_name = "catppuccin"
+light_name = "terminal-light"
+dark_name = "terminal-dark"
 ```
 
-`auto_switch` 默认为 `false`，因此现有主题配置会保持手动行为。如果省略 `light_name` 或 `dark_name`，且配置的 `name` 存在对应的内置姊妹主题，Herdr 会使用该主题，例如 `tokyo-night`/`tokyo-night-day` 或 `gruvbox`/`gruvbox-light`。在设置中手动选择主题会禁用 `auto_switch`。
+未指定明暗主题时，终端蓝色在深色模式中保留，印象主题在浅色模式中保留，其余情况使用终端深色或终端浅色。在设置中手动选择会关闭自动切换。
 
 你可以覆盖单个颜色：
 

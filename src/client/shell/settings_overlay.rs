@@ -1,4 +1,33 @@
 use super::*;
+use super::settings::{is_protected_theme_preset, theme_choices, theme_label};
+use crate::i18n::tr;
+use crate::client::shell::appearance::{self, Page};
+
+#[path = "acp_settings_view.rs"]
+mod acp_settings_view;
+
+#[cfg(test)]
+mod localized_theme_tests {
+    use super::*;
+
+    #[test]
+    fn curated_presets_are_named_and_keep_the_requested_order() {
+        let appearance = crate::client::shell::appearance::Appearance::default();
+        let variants = theme_choices(&appearance);
+        let expected = [
+            "终端深色", "终端浅色", "终端蓝色", "草莓印象", "橙子印象",
+            "香蕉印象", "牛油果印象", "蓝莓印象", "葡萄印象",
+        ];
+        assert_eq!(variants.len(), expected.len());
+        assert!(variants.iter().all(|id| Palette::from_name(id).is_some()));
+        crate::i18n::set_language("zh-CN");
+        assert_eq!(variants.iter().map(|id| theme_label(id, &appearance)).collect::<Vec<_>>(), expected);
+        crate::i18n::set_language("en");
+        assert_eq!(theme_label(variants[2], &appearance), "Terminal Blue");
+        assert_eq!(theme_label(variants[8], &appearance), "Grape Impression");
+        assert_eq!(Palette::from_name(variants[2]).unwrap().panel_bg, ratatui::style::Color::Rgb(1, 36, 86));
+    }
+}
 
 fn choice_style(selected: bool, palette: &Palette) -> Style {
     if selected {
@@ -21,7 +50,7 @@ fn draw_choice(
 ) {
     let style = choice_style(selected, palette);
     buffer.set_style(rect, style);
-    let marker = if selected { "▸" } else { " " };
+    let marker = if selected { ">" } else { " " };
     let current = if current { " ✓" } else { "" };
     put_text(
         buffer,
@@ -33,32 +62,55 @@ fn draw_choice(
     );
 }
 
+fn footer_shortcut(
+    buffer: &mut Buffer,
+    rect: Rect,
+    label: &str,
+    palette: &Palette,
+) {
+    let style = Style::default().fg(palette.text).bg(palette.panel_bg);
+    put_text(buffer, rect.x, rect.y, rect.width, label, style);
+    let key = label.split_whitespace().next().unwrap_or("");
+    let width = display_width(key);
+    if width > 0 {
+        let prefix = display_width(&label[..label.len() - label.trim_start().len()]);
+        put_text(buffer, rect.x + prefix, rect.y, width, key,
+            style.fg(palette.accent).add_modifier(Modifier::BOLD));
+    }
+}
+
 pub(super) fn render_settings_overlay(
     buffer: &mut Buffer,
     settings: &ClientSettingsOverlay,
     integration_updates_available: bool,
     palette: &Palette,
 ) -> Option<OverlayRender> {
-    let integration_height = 14u16
-        .saturating_add(settings.integrations.len().max(1) as u16)
-        .saturating_add(settings.integration_messages.len().min(6) as u16);
-    let height = if settings.section == ClientSettingsSection::Integrations {
-        integration_height.max(22)
-    } else {
-        22
-    };
-    let popup = popup(buffer.area, 76, height)?;
-    let inner = panel(buffer, popup, palette.accent, palette.panel_bg)?;
+    let acp_manager = settings.section == ClientSettingsSection::Connections;
+    let acp_exclusive = acp_manager
+        && (settings.acp_manage.busy.is_some()
+            || settings.acp_manage.edit.is_some()
+            || settings.acp_manage.confirm.is_some());
+    let popup = settings_card_area(buffer.area)?;
+    let modal_palette = chrome_modal_palette(palette);
+    let palette = &modal_palette;
+    let inner = chrome_card(buffer, popup, palette.panel_bg)?;
     if inner.width < 20 || inner.height < 8 {
         return None;
     }
+    let close_label = tr(" esc close ", " Esc 关闭 ");
+    let close_width = display_width(close_label);
+    let action_footer = if acp_exclusive {
+        Rect::default()
+    } else {
+        Rect::new(inner.x, inner.bottom() - 1, inner.width.saturating_sub(close_width + 2), 1)
+    };
 
     put_text(
         buffer,
         inner.x,
         inner.y,
         inner.width,
-        " settings",
+        tr(" settings", " 设置"),
         Style::default()
             .fg(palette.text)
             .bg(palette.panel_bg)
@@ -71,16 +123,21 @@ pub(super) fn render_settings_overlay(
             .iter()
             .any(|integration| integration.state == crate::api::schema::IntegrationState::Outdated);
     let mut tab_x = inner.x;
+    let mut tab_y = inner.y + 1;
     let mut tab_hits = Vec::new();
     for section in ClientSettingsSection::ALL {
-        let badge = *section == ClientSettingsSection::Integrations && integration_badge;
+        let badge = *section == ClientSettingsSection::Connections && integration_badge;
         let label = if badge {
             format!(" ● {} ", section.label())
         } else {
             format!(" {} ", section.label())
         };
-        let width = display_width(&label).min(inner.right().saturating_sub(tab_x));
-        let rect = Rect::new(tab_x, inner.y + 1, width, 1);
+        let width = display_width(&label).min(inner.width);
+        if tab_x.saturating_add(width) > inner.right() {
+            tab_x = inner.x;
+            tab_y += 1;
+        }
+        let rect = Rect::new(tab_x, tab_y, width, 1);
         let active = *section == settings.section;
         let style = if active {
             Style::default()
@@ -107,33 +164,30 @@ pub(super) fn render_settings_overlay(
         }
         tab_hits.push((rect, *section));
         tab_x = tab_x.saturating_add(width.saturating_add(1));
-        if tab_x >= inner.right() {
-            break;
-        }
     }
-    put_text(
-        buffer,
-        inner.x,
-        inner.y + 2,
-        inner.width,
-        &"─".repeat(inner.width as usize),
-        Style::default().fg(palette.surface0).bg(palette.panel_bg),
-    );
 
     let content = Rect::new(
         inner.x,
-        inner.y + 4,
+        tab_y + 3,
         inner.width,
-        inner.height.saturating_sub(7),
+        inner.bottom().saturating_sub(tab_y + 6),
     );
     let mut choice_hits = Vec::new();
+    let mut appearance_hits = Vec::new();
+    let mut appearance_cursor = None;
+    let mut acp_view = acp_settings_view::AcpView::default();
     match settings.section {
         ClientSettingsSection::Theme => {
+            let rect = Rect::new(content.x, content.y.saturating_sub(1), content.width, 1);
+            appearance::draw_page_tabs(buffer, rect, &settings.appearance_editor, palette, &mut appearance_hits);
+            let content = Rect::new(content.x, content.y+1, content.width, content.height.saturating_sub(1));
+            if settings.appearance_editor.page != Page::Presets || settings.appearance_editor.prompt.is_some() {
+                appearance_cursor = appearance::draw(buffer, content, &settings.appearance_editor, &settings.appearance, palette, &mut appearance_hits);
+            } else {
             let visible = usize::from(content.height);
             let scroll = settings.selected.saturating_sub(visible.saturating_sub(1));
-            for (visible_index, (index, name)) in crate::config::THEME_NAMES
-                .iter()
-                .enumerate()
+            let themes = theme_choices(&settings.appearance);
+            for (visible_index, (index, name)) in themes.into_iter().enumerate()
                 .skip(scroll)
                 .take(visible)
                 .enumerate()
@@ -147,36 +201,44 @@ pub(super) fn render_settings_overlay(
                 draw_choice(
                     buffer,
                     rect,
-                    name,
+                    &theme_label(name, &settings.appearance),
                     index == settings.selected,
-                    super::super::settings::normalized_theme_name(name)
-                        == super::super::settings::normalized_theme_name(
-                            &settings.original_theme_name,
-                        ),
+                    name == crate::config::canonical_theme_name(&settings.original_theme_name)
+                        .unwrap_or(&settings.original_theme_name),
                     palette,
                 );
                 choice_hits.push((rect, index));
+            }
             }
         }
         ClientSettingsSection::Indicators => {
             render_choice_section(
                 buffer,
                 content,
-                "agent status indicators",
-                "choose color dots or distinct symbols for each state",
-                &["color dots  ● ● ● ○ ·", "distinct symbols  × ◐ ✓ ○ ·"],
+                tr("agent status indicators", "智能体状态图标"),
+                tr(
+                    "choose color dots or distinct symbols for each state",
+                    "用彩色圆点或不同图标区分智能体状态",
+                ),
+                &[tr("color dots", "彩色圆点"), tr("distinct symbols", "不同符号")],
+                1,
                 settings.selected,
                 palette,
                 &mut choice_hits,
             );
+            render_indicator_previews(buffer, &choice_hits, settings.selected, palette);
         }
         ClientSettingsSection::Sound => {
             render_choice_section(
                 buffer,
                 content,
-                "sound alerts",
-                "play sounds when agents change state in background",
-                &["on", "off"],
+                tr("sound alerts", "声音提醒"),
+                tr(
+                    "play sounds when agents change state in background",
+                    "后台智能体切换状态时播放提示音",
+                ),
+                &[tr("on", "开启"), tr("off", "关闭")],
+                1,
                 settings.selected,
                 palette,
                 &mut choice_hits,
@@ -186,70 +248,184 @@ pub(super) fn render_settings_overlay(
             render_choice_section(
                 buffer,
                 content,
-                "notification popups",
-                "choose where background popup notifications should appear",
-                &["off", "inside herdr", "via terminal", "via system"],
+                tr("notification popups", "弹窗通知"),
+                tr(
+                    "choose where background popup notifications should appear",
+                    "选择后台通知的显示位置",
+                ),
+                &[
+                    tr("off", "关闭"),
+                    tr("in Herdr-ACP", "在 Herdr-ACP 内"),
+                    tr("via terminal", "通过终端"),
+                    tr("via system", "通过系统"),
+                ],
+                1,
                 settings.selected,
                 palette,
                 &mut choice_hits,
             );
         }
-        ClientSettingsSection::Integrations => {
-            render_integrations(buffer, content, settings, palette);
+        ClientSettingsSection::Connections => {
+            let y = tab_y + 2;
+            let area = Rect::new(
+                content.x,
+                y,
+                content.width,
+                inner.bottom().saturating_sub(y + 2),
+            );
+            acp_view = acp_settings_view::render(buffer, area, settings, palette, action_footer);
+            choice_hits.append(&mut acp_view.choices);
+        }
+        ClientSettingsSection::AcpLanguage => {
+            let items = ["简体中文", "English"];
+            let current = Some(usize::from(settings.acp.language == "en"));
+            put_text(
+                buffer,
+                content.x,
+                content.y,
+                content.width,
+                tr("Language switch", "语言切换"),
+                Style::default().fg(palette.text).bg(palette.panel_bg).add_modifier(Modifier::BOLD),
+            );
+            put_text(
+                buffer,
+                content.x,
+                content.y + 1,
+                content.width,
+                tr("Apply the selected language everywhere", "将所选语言应用到全局"),
+                Style::default().fg(palette.overlay1).bg(palette.panel_bg),
+            );
+            let visible = usize::from(content.height.saturating_sub(3));
+            let scroll = settings.selected.saturating_sub(visible.saturating_sub(1));
+            for (row, (index, item)) in items
+                .iter()
+                .enumerate()
+                .skip(scroll)
+                .take(visible)
+                .enumerate()
+            {
+                let rect = Rect::new(content.x, content.y + 3 + row as u16, content.width, 1);
+                draw_choice(
+                    buffer,
+                    rect,
+                    item,
+                    index == settings.selected,
+                    Some(index) == current,
+                    palette,
+                );
+                choice_hits.push((rect, index));
+            }
+            if let Some(message) = &settings.acp_message {
+                let y = content.y + 3 + items.len() as u16;
+                if y < content.bottom() {
+                    put_text(
+                        buffer, content.x, y, content.width, message,
+                        Style::default().fg(palette.overlay1).bg(palette.panel_bg),
+                    );
+                }
+            }
         }
     }
 
-    let installable = settings
-        .integrations
-        .iter()
-        .any(super::super::settings::integration_needs_install);
-    let show_primary = settings.section != ClientSettingsSection::Integrations || installable;
-    let labels = if show_primary { vec![10, 12] } else { vec![12] };
+    let theme = settings.section == ClientSettingsSection::Theme;
+    let language = settings.section == ClientSettingsSection::AcpLanguage;
+    let prompt = theme && settings.appearance_editor.prompt.is_some();
+    let presets = theme && !prompt && settings.appearance_editor.page == Page::Presets;
+    let show_primary = prompt || (!acp_manager && !theme);
+    let primary_label = if prompt {
+        tr(" Enter save ", " Enter 保存 ")
+    } else {
+        tr(" Enter apply ", " Enter 应用 ")
+    };
+    let labels = if show_primary {
+        vec![display_width(primary_label), display_width(close_label)]
+    } else {
+        vec![display_width(close_label)]
+    };
     let buttons = row(inner, &labels, 2, inner.height.saturating_sub(1));
     let (primary, close) = if show_primary {
         let primary = buttons[0];
-        button(
-            buffer,
-            primary,
-            if settings.section == ClientSettingsSection::Integrations {
-                " ↵ install "
-            } else {
-                " ↵ apply "
-            },
-            Style::default()
-                .fg(palette.accent_foreground())
-                .bg(palette.accent)
-                .add_modifier(Modifier::BOLD),
-        );
+        footer_shortcut(buffer, primary, primary_label, palette);
         (primary, buttons[1])
     } else {
         (Rect::default(), buttons[0])
     };
-    button(
-        buffer,
-        close,
-        " esc close ",
-        Style::default()
-            .fg(palette.text)
-            .bg(palette.surface0)
-            .add_modifier(Modifier::BOLD),
-    );
+    let close = if acp_exclusive {
+        Rect::default()
+    } else {
+        let close = if acp_manager || presets {
+            Rect::new(inner.right() - close_width, action_footer.y, close_width, 1)
+        } else {
+            close
+        };
+        footer_shortcut(buffer, close, close_label, palette);
+        close
+    };
     put_text(
         buffer,
         inner.x,
         inner.bottom().saturating_sub(2),
         inner.width,
-        " ↑↓ select  tab section",
+        if acp_manager && settings.acp_manage.busy.is_some() {
+            tr(" Working… Please wait", " 正在处理，请稍候…")
+        } else if acp_manager && settings.acp_manage.edit.is_some() {
+            tr(
+                " Tab Field · Enter Save · Esc Cancel",
+                " Tab 切换字段 · Enter 保存 · Esc 取消",
+            )
+        } else if acp_manager && settings.acp_manage.confirm.is_some() {
+            tr(" Enter Confirm · Esc Cancel", " Enter 确认 · Esc 取消")
+        } else if acp_manager {
+            tr(
+                " ↑↓ Select · 1/2 Connection pages · Tab Settings section",
+                " ↑↓ 选择 · 1/2 切换连接分页 · Tab 切换设置选项卡",
+            )
+        } else if prompt {
+            ""
+        } else if theme {
+            tr(
+                " ↑↓ Select · 1/2 Theme pages · Tab Settings section",
+                " ↑↓ 选择 · 1/2 切换主题分页 · Tab 切换设置选项卡",
+            )
+        } else {
+            tr(" ↑↓ select  tab section", " ↑↓ 选择  Tab 切换选项卡")
+        },
         Style::default().fg(palette.overlay1).bg(palette.panel_bg),
     );
 
+    if presets {
+        let can_delete = theme_choices(&settings.appearance).get(settings.selected)
+            .is_some_and(|id| !is_protected_theme_preset(id));
+        let mut x = inner.x;
+        let actions = [
+            (tr(" G Agent assist ", " G 智能体协助 "), appearance::Action::CreatePrompt),
+            (tr(" R Rename ", " R 重命名 "), appearance::Action::RenamePreset),
+            (tr(" Del Delete ", " Del 删除 "), appearance::Action::RemovePreset),
+        ];
+        for (label, action) in actions {
+            if (choice_hits.is_empty() && !matches!(action, appearance::Action::CreatePrompt))
+                || (matches!(action, appearance::Action::RemovePreset) && !can_delete) {
+                continue;
+            }
+            let width = display_width(label);
+            if x + width > close.x { break; }
+            let rect = Rect::new(x, close.y, width, 1);
+            footer_shortcut(buffer, rect, label, palette);
+            appearance_hits.push((rect, action));
+            x += width + 1;
+        }
+    }
     Some(OverlayRender {
         area: popup,
-        primary,
+        // The language Enter cap is a keyboard hint, not an automatic mouse action.
+        primary: if language { Rect::default() } else { primary },
         cancel: close,
         settings_popup: popup,
-        settings_tabs: tab_hits,
+        settings_tabs: if acp_exclusive { Vec::new() } else { tab_hits },
         settings_choices: choice_hits,
+        appearance_actions: appearance_hits,
+        acp_actions: acp_view.actions,
+        cursor: appearance_cursor.or(acp_view.cursor),
         ..OverlayRender::default()
     })
 }
@@ -260,6 +436,7 @@ fn render_choice_section(
     title: &str,
     description: &str,
     choices: &[&str],
+    heading_gap: u16,
     selected: usize,
     palette: &Palette,
     hits: &mut Vec<(Rect, usize)>,
@@ -283,9 +460,8 @@ fn render_choice_section(
         description,
         Style::default().fg(palette.overlay1).bg(palette.panel_bg),
     );
-    let row_gap = u16::from(choices.len() > 2);
     for (index, choice) in choices.iter().enumerate() {
-        let y = area.y + 3 + index as u16 * (1 + row_gap);
+        let y = area.y + 2 + heading_gap + index as u16;
         if y >= area.bottom() {
             break;
         }
@@ -295,121 +471,40 @@ fn render_choice_section(
     }
 }
 
-fn render_integrations(
+
+fn render_indicator_previews(
     buffer: &mut Buffer,
-    area: Rect,
-    settings: &ClientSettingsOverlay,
+    rows: &[(Rect, usize)],
+    selected: usize,
     palette: &Palette,
 ) {
-    put_text(
-        buffer,
-        area.x,
-        area.y,
-        area.width,
-        "agent integrations",
-        Style::default()
-            .fg(palette.text)
-            .bg(palette.panel_bg)
-            .add_modifier(Modifier::BOLD),
-    );
-    put_text(
-        buffer,
-        area.x,
-        area.y + 1,
-        area.width,
-        "enable session restore and, where supported, direct status updates",
-        Style::default().fg(palette.overlay1).bg(palette.panel_bg),
-    );
-    if settings.loading_integrations {
-        put_text(
-            buffer,
-            area.x,
-            area.y + 3,
-            area.width,
-            " loading integrations…",
-            Style::default().fg(palette.overlay1).bg(palette.panel_bg),
-        );
-        return;
-    }
-    if settings.integrations.is_empty() {
-        put_text(
-            buffer,
-            area.x,
-            area.y + 3,
-            area.width,
-            " no integration targets available",
-            Style::default().fg(palette.overlay1).bg(palette.panel_bg),
-        );
-        return;
-    }
-    for (index, integration) in settings.integrations.iter().enumerate() {
-        let y = area.y + 3 + index as u16;
-        if y >= area.bottom() {
-            break;
-        }
-        let (marker, color, status) = match integration.state {
-            crate::api::schema::IntegrationState::Current => ("✓", palette.green, "installed"),
-            crate::api::schema::IntegrationState::Outdated => {
-                ("↻", palette.yellow, "update available")
-            }
-            crate::api::schema::IntegrationState::NotInstalled if integration.available => {
-                ("+", palette.accent, "available")
-            }
-            crate::api::schema::IntegrationState::NotInstalled => {
-                ("–", palette.overlay0, "not found")
-            }
+    use crate::api::schema::AgentStatus;
+    use crate::config::StatusIndicatorStyle;
+
+    for &(row, index) in rows {
+        let style = if index == 0 {
+            StatusIndicatorStyle::Dots
+        } else {
+            StatusIndicatorStyle::Symbols
         };
-        put_text(
-            buffer,
-            area.x,
-            y,
-            3,
-            &format!(" {marker}"),
-            Style::default().fg(color).bg(palette.panel_bg),
-        );
-        put_text(
-            buffer,
-            area.x + 3,
-            y,
-            11.min(area.width.saturating_sub(3)),
-            &format!("{:<9}", integration.label),
-            Style::default().fg(palette.subtext0).bg(palette.panel_bg),
-        );
-        put_text(
-            buffer,
-            area.x + 14,
-            y,
-            area.width.saturating_sub(14),
-            status,
-            Style::default().fg(palette.overlay1).bg(palette.panel_bg),
-        );
-    }
-    let message_y = area
-        .y
-        .saturating_add(4)
-        .saturating_add(settings.integrations.len() as u16);
-    for (offset, message) in settings.integration_messages.iter().take(6).enumerate() {
-        let y = message_y.saturating_add(offset as u16);
-        if y >= area.bottom() {
-            break;
+        for (slot, status) in [
+            AgentStatus::Blocked,
+            AgentStatus::Working,
+            AgentStatus::Done,
+            AgentStatus::Idle,
+            AgentStatus::Unknown,
+        ].into_iter().enumerate() {
+            // These symbols can occupy two console cells in East Asian fonts.
+            // Keep room for a wide glyph and don't let it overpaint its neighbor.
+            let x = row.x.saturating_add(22 + slot as u16 * 3);
+            if x.saturating_add(2) > row.right() {
+                break;
+            }
+            let mut color = choice_style(index == selected, palette);
+            if index != selected {
+                color = color.fg(status_color(status, palette));
+            }
+            put_text(buffer, x, row.y, 2, status_icon(status, style), color);
         }
-        put_text(
-            buffer,
-            area.x,
-            y,
-            area.width,
-            &format!(" {message}"),
-            Style::default().fg(palette.overlay1).bg(palette.panel_bg),
-        );
-    }
-    if settings.installing_integrations && message_y < area.bottom() {
-        put_text(
-            buffer,
-            area.x,
-            message_y,
-            area.width,
-            " installing…",
-            Style::default().fg(palette.overlay1).bg(palette.panel_bg),
-        );
     }
 }

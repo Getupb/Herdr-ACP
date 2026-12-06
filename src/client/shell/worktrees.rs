@@ -195,9 +195,10 @@ impl ClientShellState {
             .is_some_and(|worktree| worktree.is_linked_worktree);
         let kind = match action {
             KeybindAction::NewWorktree | KeybindAction::OpenWorktree if linked => {
-                self.set_endpoint_error(
+                self.set_endpoint_error(crate::i18n::tr(
                     "New and open worktree actions start from the repo parent workspace.",
-                );
+                    "请从仓库的上级工作区新建或打开工作树。",
+                ));
                 outcome.repaint = true;
                 return;
             }
@@ -208,7 +209,10 @@ impl ClientShellState {
                 workspace_id: workspace_id.clone(),
             },
             KeybindAction::RemoveWorktree if !linked => {
-                self.set_endpoint_error("This workspace is not a Herdr-managed worktree checkout.");
+                self.set_endpoint_error(crate::i18n::tr(
+                    "This workspace is not a Herdr-managed worktree checkout.",
+                    "此工作区不是由 Herdr 管理的工作树检出目录。",
+                ));
                 outcome.repaint = true;
                 return;
             }
@@ -252,7 +256,7 @@ impl ClientShellState {
         }
         let branch = create.branch.trim().to_owned();
         if branch.is_empty() {
-            create.error = Some("branch is required".to_owned());
+            create.error = Some(crate::i18n::tr("branch is required", "请输入分支名").to_owned());
             outcome.repaint = true;
             return;
         }
@@ -420,7 +424,10 @@ impl ClientShellState {
                     })
                     .collect::<Vec<_>>();
                 if entries.is_empty() {
-                    self.set_endpoint_error("No Git worktrees found for this repo.");
+                    self.set_endpoint_error(crate::i18n::tr(
+                        "No Git worktrees found for this repo.",
+                        "未在此仓库中找到 Git 工作树。",
+                    ));
                 } else {
                     self.overlay = Some(ClientShellOverlay::WorktreeOpen(
                         ClientWorktreeOpenOverlay {
@@ -455,9 +462,10 @@ impl ClientShellState {
                         },
                     ));
                 } else {
-                    self.set_endpoint_error(
+                    self.set_endpoint_error(crate::i18n::tr(
                         "This workspace is not a Herdr-managed worktree checkout.",
-                    );
+                        "此工作区不是由 Herdr 管理的工作树检出目录。",
+                    ));
                 }
                 true
             }
@@ -522,11 +530,15 @@ impl ClientShellState {
                 Err(_),
             ) => true,
             (_, Ok(_)) => {
-                self.set_endpoint_error("endpoint returned an unexpected worktree result");
+                self.set_endpoint_error(crate::i18n::tr(
+                    "endpoint returned an unexpected worktree result",
+                    "端点返回了异常的工作树结果",
+                ));
                 true
             }
             (
                 PendingEndpointKind::Generic
+                | PendingEndpointKind::CreateWorkspaceMain
                 | PendingEndpointKind::ProductAnnouncementDismiss { .. }
                 | PendingEndpointKind::ReleaseNotesDismiss
                 | PendingEndpointKind::PopupCommand

@@ -1,6 +1,168 @@
 use super::*;
 
+fn acp_tab_enabled(local: bool, launcher: bool) -> bool {
+    local && launcher
+}
+
+pub(super) fn acp_native_tabs_mode() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("HERDR_ACP_NATIVE_TABS").as_deref() == Ok("1"))
+}
+
+fn infer_acp_tab_cwd(
+    focused: Option<&crate::protocol::ClientShellPane>,
+    workspace_cwd: &str,
+    helper_path: Option<&std::path::Path>,
+) -> Option<String> {
+    let candidate = focused
+        .and_then(|pane| pane.foreground_cwd.as_deref().or(pane.cwd.as_deref()))
+        .filter(|cwd| !cwd.trim().is_empty())
+        .or_else(|| (!workspace_cwd.trim().is_empty()).then_some(workspace_cwd))?;
+
+    let Some(plugin) = helper_path.and_then(|path| path.parent()) else {
+        return Some(candidate.to_owned());
+    };
+    // Older ACP panes opened in their framework directory. Only substitute an
+    // inferred path when it resolves to that exact directory. An explicit CWD
+    // supplied by an operator or an ordinary different project path stays as-is.
+    let is_plugin = |path: &str| {
+        let Ok(plugin_dir) = plugin.canonicalize() else { return false; };
+        std::path::Path::new(path).canonicalize().is_ok_and(|dir| dir == plugin_dir)
+    };
+    if !is_plugin(candidate) {
+        return Some(candidate.to_owned());
+    }
+    if !workspace_cwd.trim().is_empty() && !is_plugin(workspace_cwd) {
+        return Some(workspace_cwd.to_owned());
+    }
+    plugin.parent().and_then(|dir| dir.parent())
+        .map(|root| root.display().to_string())
+        .or_else(|| Some(candidate.to_owned()))
+}
+
 impl ClientShellState {
+    pub(super) fn routes_tabs_to_acp(&self) -> bool {
+        acp_tab_enabled(
+            self.active_endpoint_id.is_local(),
+            acp_native_tabs_mode(),
+        )
+    }
+
+    pub(super) fn should_prompt_for_new_tab(&self) -> bool {
+        self.config.prompt_new_tab_name && !self.routes_tabs_to_acp()
+    }
+
+    fn open_selected_acp_tab(
+        &self,
+        params: crate::api::schema::TabCreateParams,
+        adapter: Option<String>,
+    ) -> (
+        crate::api::schema::PluginPaneOpenParams,
+        Option<String>,
+        bool,
+    ) {
+        use crate::api::schema::{PluginPaneOpenParams, PluginPanePlacement};
+
+        let snapshot = self.snapshot.as_deref();
+        let workspace_id = params
+            .workspace_id
+            .or_else(|| snapshot?.focused_workspace_id.clone());
+        let cwd = params.cwd.or_else(|| {
+            let snapshot = snapshot?;
+            let workspace = snapshot.workspaces.iter().find(|workspace| {
+                Some(workspace.workspace_id.as_str()) == workspace_id.as_deref()
+            })?;
+            // The selected tab's pane only belongs to this workspace. Never resolve a
+            // remote path locally, nor substitute the process's installation directory.
+            let focused = snapshot.panes.iter().find(|pane| {
+                pane.workspace_id == workspace.workspace_id
+                    && pane.tab_id == workspace.active_tab_id
+                    && pane.focused
+            });
+            let helper = std::env::var_os("HERDR_ACP_SETTINGS_HELPER").map(std::path::PathBuf::from);
+            infer_acp_tab_cwd(focused, &workspace.new_workspace_cwd, helper.as_deref())
+        });
+        let mut env = params.env;
+        if let Some(adapter) = adapter {
+            env.insert("HERDR_ACP_TAB_LEAD".into(), adapter);
+        }
+        if let Ok(path) = std::env::var("HERDR_ACP_TERMINAL_SETTINGS") {
+            env.insert("HERDR_ACP_TERMINAL_SETTINGS".into(), path);
+        }
+        let open = PluginPaneOpenParams {
+            plugin_id: "local.acp-team".into(),
+            entrypoint: "console".into(),
+            placement: Some(PluginPanePlacement::Tab),
+            width: None,
+            height: None,
+            workspace_id,
+            target_pane_id: None,
+            direction: None,
+            cwd,
+            // The initiating UI will focus the returned tab on its own client.
+            focus: false,
+            env,
+        };
+        (open, params.label, params.focus)
+    }
+
+    pub(super) fn queue_selected_acp_tab(
+        &mut self,
+        params: crate::api::schema::TabCreateParams,
+        adapter: String,
+        boot_id: String,
+        outcome: &mut ClientShellInput,
+    ) {
+        let (params, label, focus) = self.open_selected_acp_tab(params, Some(adapter));
+        if focus {
+            outcome.repaint |= self.pending_workspace_highlight.take().is_some();
+        }
+        outcome.actions.push(ClientShellAction::OpenLocalAcpTab {
+            boot_id,
+            params: Box::new(params),
+            label,
+            focus,
+            workspace_main: None,
+        });
+    }
+
+    pub(super) fn queue_workspace_main(
+        &self,
+        workspace_id: String,
+        cwd: Option<String>,
+        mode: WorkspaceMain,
+        outcome: &mut ClientShellInput,
+    ) {
+        let Some(snapshot) = self.snapshot.as_deref() else { return; };
+        let (params, _, _) = self.open_selected_acp_tab(
+            crate::api::schema::TabCreateParams {
+                workspace_id: Some(workspace_id),
+                cwd,
+                label: None,
+                focus: true,
+                env: Default::default(),
+            },
+            None,
+        );
+        outcome.actions.push(ClientShellAction::OpenLocalAcpTab {
+            boot_id: snapshot.boot_id.clone(),
+            params: Box::new(params),
+            label: Some("main".into()),
+            focus: true,
+            workspace_main: Some(mode),
+        });
+        outcome.repaint = true;
+    }
+
+    pub(crate) fn report_acp_tab_error(&mut self, message: String) -> bool {
+        self.push_endpoint_notice(
+            ClientEndpointNoticeKind::Rejected,
+            "acp_tab_open_failed",
+            crate::i18n::tr("ACP tab", "ACP 标签页"),
+            message,
+        )
+    }
+
     pub(super) fn record_binding(
         &mut self,
         binding: crate::input::KeybindMatch,
@@ -28,7 +190,7 @@ impl ClientShellState {
                     )
                 {
                     self.receive_endpoint_unavailable(
-                        "Select an available workspace and press Enter before renaming or closing it"
+                        crate::i18n::tr("Select an available workspace and press Enter before renaming or closing it", "请先选择可用工作区并按 Enter，再重命名或关闭它")
                             .into(),
                     );
                     outcome.repaint = true;
@@ -132,7 +294,7 @@ impl ClientShellState {
                     }
                     return;
                 }
-                if action == crate::input::KeybindAction::NewTab && self.config.prompt_new_tab_name
+                if action == crate::input::KeybindAction::NewTab && self.should_prompt_for_new_tab()
                 {
                     self.open_new_tab_overlay();
                     outcome.repaint = true;
@@ -201,9 +363,10 @@ impl ClientShellState {
                         .then(|| candidate.command_id.clone())
                 });
                 let Some(command_id) = command_id else {
-                    self.set_endpoint_error(
+                    self.set_endpoint_error(crate::i18n::tr(
                         "custom command is not available on this endpoint; reload configuration",
-                    );
+                        "此端点不支持该自定义命令，请重新加载配置",
+                    ));
                     outcome.repaint = true;
                     return;
                 };
@@ -322,7 +485,7 @@ impl ClientShellState {
                 .snapshot
                 .as_deref()
                 .map(|snapshot| snapshot.boot_id.clone())
-                .unwrap_or_else(|| "disconnected".to_owned()),
+                .unwrap_or_else(|| crate::i18n::tr("disconnected", "已断开连接").to_owned()),
             kind,
             code: code.into(),
         };
@@ -358,6 +521,31 @@ impl ClientShellState {
         kind: PendingEndpointKind,
         outcome: &mut ClientShellInput,
     ) -> bool {
+        if self.routes_tabs_to_acp() {
+            match method {
+                crate::api::schema::Method::TabCreate(params) =>
+                    return self.begin_acp_tab_picker(params, outcome),
+                crate::api::schema::Method::WorkspaceCreate(mut params) if params.focus => {
+                    // Do not focus a temporary stock shell before the main ACP tab is ready.
+                    params.focus = false;
+                    return self.push_stock_endpoint_method_with_kind(
+                        crate::api::schema::Method::WorkspaceCreate(params),
+                        PendingEndpointKind::CreateWorkspaceMain,
+                        outcome,
+                    );
+                }
+                _ => {}
+            }
+        }
+        self.push_stock_endpoint_method_with_kind(method, kind, outcome)
+    }
+
+    pub(super) fn push_stock_endpoint_method_with_kind(
+        &mut self,
+        method: crate::api::schema::Method,
+        kind: PendingEndpointKind,
+        outcome: &mut ClientShellInput,
+    ) -> bool {
         let changes_focus = match &method {
             crate::api::schema::Method::WorkspaceFocus(_)
             | crate::api::schema::Method::TabFocus(_)
@@ -373,7 +561,11 @@ impl ClientShellState {
         }
         if !self.endpoint_is_online(&self.active_endpoint_id) {
             let label = self.active_endpoint_label().to_owned();
-            outcome.repaint |= self.receive_endpoint_unavailable(format!("{label} is not ready"));
+            outcome.repaint |= self.receive_endpoint_unavailable(if crate::i18n::is_zh() {
+                format!("{label} 尚未就绪")
+            } else {
+                format!("{label} is not ready")
+            });
             return false;
         }
         let method_name = crate::api::api_method_name(&method).to_owned();
@@ -381,10 +573,8 @@ impl ClientShellState {
             outcome.repaint |= self.push_endpoint_notice(
                 ClientEndpointNoticeKind::Unsupported,
                 method_name.clone(),
-                "Action unavailable",
-                format!(
-                    "This server does not support {method_name} yet. Update and restart it to enable this action."
-                ),
+                crate::i18n::tr("Action unavailable", "操作不可用"),
+                if crate::i18n::is_zh() { format!("服务器暂不支持 {method_name}。请更新并重启服务器以启用此操作。") } else { format!("This server does not support {method_name} yet. Update and restart it to enable this action.") },
             );
             return false;
         }
@@ -431,7 +621,7 @@ impl ClientShellState {
         self.push_endpoint_notice(
             ClientEndpointNoticeKind::Rejected,
             "paste_rejected",
-            "Paste rejected",
+            crate::i18n::tr("Paste rejected", "粘贴被拒绝"),
             message,
         )
     }
@@ -440,7 +630,7 @@ impl ClientShellState {
         self.push_endpoint_notice(
             ClientEndpointNoticeKind::Unavailable,
             message.clone(),
-            "Endpoint unavailable",
+            crate::i18n::tr("Endpoint unavailable", "端点不可用"),
             message,
         )
     }
@@ -485,8 +675,11 @@ impl ClientShellState {
             request_id,
             Err(ClientShellEndpointError {
                 code: Some("endpoint_cancelled".into()),
-                message: "This server action was interrupted. Check its state before retrying."
-                    .into(),
+                message: crate::i18n::tr(
+                    "This server action was interrupted. Check its state before retrying.",
+                    "服务器上的操作已中断。请先确认状态，再重试。",
+                )
+                .into(),
             }),
         );
         debug_assert!(
@@ -541,25 +734,29 @@ impl ClientShellState {
                     "endpoint_timeout" => (
                         ClientEndpointNoticeKind::Timeout,
                         pending.method_name.clone(),
-                        "Server timed out",
-                        format!("This server did not respond to {}.", pending.method_name),
+                        crate::i18n::tr("Server timed out", "服务器响应超时"),
+                        if crate::i18n::is_zh() {
+                            format!("服务器未响应 {}。", pending.method_name)
+                        } else {
+                            format!("This server did not respond to {}.", pending.method_name)
+                        },
                     ),
                     "endpoint_cancelled" => (
                         ClientEndpointNoticeKind::Unavailable,
                         "cancelled".to_owned(),
-                        "Action interrupted",
+                        crate::i18n::tr("Action interrupted", "操作已中断"),
                         error.message.clone(),
                     ),
                     "server_unavailable" => (
                         ClientEndpointNoticeKind::Unavailable,
                         "server".to_owned(),
-                        "Server unavailable",
+                        crate::i18n::tr("Server unavailable", "服务器不可用"),
                         error.message.clone(),
                     ),
                     _ => (
                         ClientEndpointNoticeKind::Rejected,
                         format!("{}:{code}", pending.method_name),
-                        "Action rejected",
+                        crate::i18n::tr("Action rejected", "操作被拒绝"),
                         error.message.clone(),
                     ),
                 };
@@ -568,6 +765,14 @@ impl ClientShellState {
         }
         match pending.kind {
             PendingEndpointKind::Generic => {}
+            PendingEndpointKind::CreateWorkspaceMain => {
+                if let Ok(crate::api::schema::ResponseResult::WorkspaceCreated { workspace, tab, root_pane }) = result {
+                    let mut outcome = ClientShellInput::default();
+                    self.queue_workspace_main(workspace.workspace_id, root_pane.cwd.clone(),
+                        WorkspaceMain::Fresh { tab, pane: root_pane }, &mut outcome);
+                    return (outcome.repaint, outcome.actions);
+                }
+            }
             PendingEndpointKind::PaneLinkResolve { .. } => unreachable!("handled above"),
             PendingEndpointKind::ProductAnnouncementDismiss { version, id } => {
                 return match result {
@@ -647,7 +852,10 @@ impl ClientShellState {
                         (false, Vec::new())
                     }
                     Ok(_) => {
-                        self.set_endpoint_error("endpoint returned an unexpected selection result");
+                        self.set_endpoint_error(crate::i18n::tr(
+                            "endpoint returned an unexpected selection result",
+                            "端点返回了异常的选择结果",
+                        ));
                         (true, Vec::new())
                     }
                     Err(_) => (true, Vec::new()),
@@ -706,7 +914,10 @@ impl ClientShellState {
                         (false, replay_action(replay))
                     }
                     Ok(_) => {
-                        self.set_endpoint_error("endpoint returned an unexpected link result");
+                        self.set_endpoint_error(crate::i18n::tr(
+                            "endpoint returned an unexpected link result",
+                            "端点返回了异常的链接结果",
+                        ));
                         (true, replay_action(replay))
                     }
                     Err(error) if error.code.as_deref() == Some("plugin_link_failed") => {
@@ -748,9 +959,10 @@ impl ClientShellState {
                     ),
                     Ok(crate::api::schema::ResponseResult::PaneCopyMotion { .. }) => (false, false),
                     Ok(_) => {
-                        self.set_endpoint_error(
+                        self.set_endpoint_error(crate::i18n::tr(
                             "endpoint returned an unexpected copy-motion result",
-                        );
+                            "端点返回了异常的复制模式移动结果",
+                        ));
                         (true, false)
                     }
                     Err(_) => (true, false),
@@ -804,9 +1016,10 @@ impl ClientShellState {
                     }
                     Ok(_) => {
                         self.cancel_deferred_copy_after_search(generation);
-                        self.set_endpoint_error(
+                        self.set_endpoint_error(crate::i18n::tr(
                             "endpoint returned an unexpected copy-search result",
-                        );
+                            "端点返回了异常的复制模式搜索结果",
+                        ));
                         (true, false)
                     }
                     Err(_) => {
@@ -821,9 +1034,10 @@ impl ClientShellState {
                 let repaint = match result {
                     Ok(crate::api::schema::ResponseResult::ConfigReload { .. }) => false,
                     Ok(_) => {
-                        self.set_endpoint_error(
+                        self.set_endpoint_error(crate::i18n::tr(
                             "endpoint returned an unexpected config reload result",
-                        );
+                            "端点返回了异常的配置重载结果",
+                        ));
                         true
                     }
                     Err(_) => true,
@@ -1017,7 +1231,7 @@ impl ClientShellState {
                     insert_index,
                 }))
             }
-            KeybindAction::NewTab if !self.config.prompt_new_tab_name => {
+            KeybindAction::NewTab if !self.should_prompt_for_new_tab() => {
                 Some(Method::TabCreate(TabCreateParams {
                     workspace_id: Some(focused_workspace),
                     cwd: None,
@@ -1115,5 +1329,84 @@ impl ClientShellState {
             })),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod native_acp_tab_tests {
+    use super::*;
+    use crate::api::schema::{PluginPanePlacement, TabCreateParams};
+
+    #[test]
+    fn ordinary_acp_tabs_are_local_and_launcher_only() {
+        assert!(acp_tab_enabled(true, true));
+        assert!(!acp_tab_enabled(false, true));
+        assert!(!acp_tab_enabled(true, false));
+        assert!(!acp_tab_enabled(false, false));
+    }
+
+    #[test]
+    fn inherited_legacy_framework_cwd_falls_back_to_the_project_not_another_workspace() {
+        let root = std::env::current_dir().unwrap();
+        let plugin = root.join("extensions").join("acp-team");
+        let helper = plugin.join("native-settings.mjs");
+        let plugin_dir = plugin.display().to_string();
+        let mut snapshot = super::super::tests::snapshot();
+        snapshot.panes[0].cwd = Some(plugin_dir.clone());
+        snapshot.panes[0].foreground_cwd = None;
+        let got = infer_acp_tab_cwd(snapshot.panes.first(), &plugin_dir, Some(&helper));
+        assert_eq!(got.as_deref(), Some(root.to_string_lossy().as_ref()));
+        let got = infer_acp_tab_cwd(snapshot.panes.first(), "/repo/actual", Some(&helper));
+        assert_eq!(got.as_deref(), Some("/repo/actual"));
+    }
+
+    #[test]
+    fn native_acp_tab_targets_selected_workspace_and_preserves_name_and_directory() {
+        let mut shell = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+        let mut snapshot = super::super::tests::snapshot();
+        snapshot.panes[0].foreground_cwd = Some("/repo/focused".into());
+        let mut other_workspace = snapshot.workspaces[0].clone();
+        other_workspace.workspace_id = "another".into();
+        other_workspace.new_workspace_cwd = "/another".into();
+        snapshot.workspaces.push(other_workspace);
+        shell.snapshot = Some(Box::new(snapshot));
+        let params = TabCreateParams {
+            focus: true,
+            label: Some("Review".into()),
+            workspace_id: None,
+            cwd: None,
+            env: Default::default(),
+        };
+        let (open, label, focus) = shell.open_selected_acp_tab(params.clone(), Some("codex-acp".into()));
+        assert_eq!(open.workspace_id.as_deref(), Some("ws_1"));
+        assert_eq!(open.cwd.as_deref(), Some("/repo/focused"));
+        assert_eq!(label.as_deref(), Some("Review"));
+        assert_eq!(open.plugin_id, "local.acp-team");
+        assert_eq!(open.env["HERDR_ACP_TAB_LEAD"], "codex-acp");
+        assert_eq!(open.entrypoint, "console");
+        assert_eq!(open.placement, Some(PluginPanePlacement::Tab));
+        assert!(!open.focus);
+        assert!(focus);
+        let (other, _, _) = shell.open_selected_acp_tab(
+            TabCreateParams { workspace_id: Some("another".into()), ..params },
+            Some("doubao".into()),
+        );
+        assert_eq!(other.workspace_id.as_deref(), Some("another"));
+        assert_eq!(other.cwd.as_deref(), Some("/another"));
+    }
+
+    #[test]
+    fn workspace_main_is_shared_and_explicitly_scoped_to_the_new_workspace() {
+        let mut shell = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+        shell.set_snapshot(Box::new(super::super::tests::snapshot()));
+        let mut out = ClientShellInput::default();
+        shell.queue_workspace_main("another".into(), Some("/selected folder".into()), WorkspaceMain::Existing, &mut out);
+        let [ClientShellAction::OpenLocalAcpTab { params, label, focus, workspace_main, .. }] = out.actions.as_slice() else { panic!("missing main action") };
+        assert!(matches!(workspace_main, Some(WorkspaceMain::Existing)));
+        assert_eq!(params.workspace_id.as_deref(), Some("another"));
+        assert_eq!(params.cwd.as_deref(), Some("/selected folder"));
+        assert!(!params.env.contains_key("HERDR_ACP_TAB_LEAD"));
+        assert_eq!(label.as_deref(), Some("main"));
+        assert!(*focus);
     }
 }

@@ -25,6 +25,18 @@ pub(super) enum ClientLoopEvent {
     },
     EndpointSupervisor(endpoint::EndpointSupervisorEvent),
     EndpointCatalog(Result<Vec<endpoint::SavedSshEndpoint>, String>),
+    OpenLocalAcpTab {
+        boot_id: String,
+        params: Box<crate::api::schema::PluginPaneOpenParams>,
+        label: Option<String>,
+        focus: bool,
+        workspace_main: Option<shell::WorkspaceMain>,
+    },
+    LocalAcpTabOpened {
+        boot_id: String,
+        focus: bool,
+        result: Result<(String, Option<String>), String>,
+    },
     HostPower(crate::platform::HostPowerEvent),
     ActivateEndpoint {
         endpoint_id: endpoint::ClientEndpointId,

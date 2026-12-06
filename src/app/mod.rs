@@ -9,6 +9,7 @@ mod agent_resume;
 mod agent_suspend_tests;
 pub(crate) mod agent_view;
 mod agents;
+pub(crate) use agents::localized_agent_error;
 pub(crate) use agents::{AGENT_START_SETTLE_DELAY, MAX_AGENT_START_TIMEOUT};
 mod api;
 #[cfg(test)]
@@ -233,51 +234,20 @@ fn parse_cjk_ime_agents(names: &[String]) -> Vec<crate::detect::Agent> {
     out
 }
 
-fn normalize_theme_name(name: &str) -> String {
-    name.to_lowercase().replace([' ', '_'], "-")
-}
-
-fn sibling_theme_names(name: &str) -> (String, String) {
-    match normalize_theme_name(name).as_str() {
-        "catppuccin" | "catppuccin-mocha" | "catppuccin-latte" | "latte" | "light" => {
-            ("catppuccin".to_string(), "catppuccin-latte".to_string())
-        }
-        "tokyo-night" | "tokyonight" | "tokyo-night-day" | "tokyo-day" | "tokyonight-day" => {
-            ("tokyo-night".to_string(), "tokyo-night-day".to_string())
-        }
-        "gruvbox" | "gruvbox-dark" | "gruvbox-light" => {
-            ("gruvbox".to_string(), "gruvbox-light".to_string())
-        }
-        "one-dark" | "onedark" | "one-light" | "onelight" => {
-            ("one-dark".to_string(), "one-light".to_string())
-        }
-        "solarized" | "solarized-dark" | "solarized-light" => {
-            ("solarized".to_string(), "solarized-light".to_string())
-        }
-        "kanagawa" | "kanagawa-lotus" | "lotus" => {
-            ("kanagawa".to_string(), "kanagawa-lotus".to_string())
-        }
-        "rose-pine" | "rosepine" | "rose-pine-dawn" | "rosepine-dawn" | "dawn" => {
-            ("rose-pine".to_string(), "rose-pine-dawn".to_string())
-        }
-        _ => (name.to_string(), name.to_string()),
-    }
-}
-
 fn theme_runtime_config(
     config: &crate::config::Config,
     use_legacy_ui_accent: bool,
 ) -> state::ThemeRuntimeConfig {
-    let manual_name = config
-        .theme
-        .name
-        .clone()
-        .unwrap_or_else(|| "catppuccin".to_string());
-    let (default_dark, default_light) = sibling_theme_names(&manual_name);
+    let resolve = |name: Option<&str>, default, fallback| {
+        name.map_or(default, |id| crate::config::canonical_theme_name(id).unwrap_or(fallback))
+    };
+    let manual = resolve(config.theme.name.as_deref(), "terminal-dark", "terminal-dark");
+    let dark = if manual == "terminal-blue" { manual } else { "terminal-dark" };
+    let light = if manual == dark { "terminal-light" } else { manual };
     state::ThemeRuntimeConfig {
-        manual_name,
-        dark_name: config.theme.dark_name.clone().unwrap_or(default_dark),
-        light_name: config.theme.light_name.clone().unwrap_or(default_light),
+        manual_name: manual.into(),
+        dark_name: resolve(config.theme.dark_name.as_deref(), dark, "terminal-dark").into(),
+        light_name: resolve(config.theme.light_name.as_deref(), light, "terminal-light").into(),
         auto_switch: config.theme.auto_switch,
         custom: config.theme.custom.clone(),
         legacy_accent: (use_legacy_ui_accent
@@ -297,7 +267,6 @@ fn resolve_palette_for_theme_name(
     fallback_name: &str,
     runtime: &state::ThemeRuntimeConfig,
     mode_custom: Option<&crate::config::ModeThemeColors>,
-    host: Option<&crate::terminal_theme::TerminalTheme>,
 ) -> state::Palette {
     let mut palette = state::Palette::from_name(name).unwrap_or_else(|| {
         tracing::warn!(
@@ -305,14 +274,9 @@ fn resolve_palette_for_theme_name(
             fallback = fallback_name,
             "unknown theme, falling back"
         );
-        state::Palette::from_name(fallback_name).unwrap_or_else(state::Palette::catppuccin)
+        state::Palette::from_name(fallback_name).unwrap_or_else(state::Palette::terminal_dark)
     });
 
-    if crate::config::canonical_theme_name(name) == Some("terminal") {
-        if let Some(host) = host {
-            palette = state::Palette::terminal_for_host(host);
-        }
-    }
     if let Some(custom) = &runtime.custom {
         palette = palette.with_overrides(custom);
     }
@@ -330,13 +294,12 @@ fn resolve_palette_for_theme_name(
 fn resolve_effective_theme(
     runtime: &state::ThemeRuntimeConfig,
     appearance: Option<crate::terminal_theme::HostAppearance>,
-    host: Option<&crate::terminal_theme::TerminalTheme>,
 ) -> (state::Palette, String) {
     let (name, fallback, mode_custom) = if runtime.auto_switch {
         match appearance.unwrap_or(crate::terminal_theme::HostAppearance::Dark) {
             crate::terminal_theme::HostAppearance::Dark => (
                 &runtime.dark_name,
-                "catppuccin",
+                "terminal-dark",
                 runtime
                     .custom
                     .as_ref()
@@ -344,7 +307,7 @@ fn resolve_effective_theme(
             ),
             crate::terminal_theme::HostAppearance::Light => (
                 &runtime.light_name,
-                "catppuccin-latte",
+                "terminal-light",
                 runtime
                     .custom
                     .as_ref()
@@ -352,10 +315,10 @@ fn resolve_effective_theme(
             ),
         }
     } else {
-        (&runtime.manual_name, "catppuccin", None)
+        (&runtime.manual_name, "terminal-dark", None)
     };
     (
-        resolve_palette_for_theme_name(name, fallback, runtime, mode_custom, host),
+        resolve_palette_for_theme_name(name, fallback, runtime, mode_custom),
         name.clone(),
     )
 }
@@ -367,22 +330,20 @@ pub(crate) fn client_theme_runtime_from_config(config: &Config) -> state::ThemeR
 pub(crate) fn client_palette_for_theme(
     runtime: &state::ThemeRuntimeConfig,
     name: &str,
-    host: &crate::terminal_theme::TerminalTheme,
 ) -> state::Palette {
-    resolve_palette_for_theme_name(name, "catppuccin", runtime, None, Some(host))
+    resolve_palette_for_theme_name(name, "terminal-dark", runtime, None)
 }
 
 pub(crate) fn client_palette_from_config(config: &Config) -> state::Palette {
     let runtime = client_theme_runtime_from_config(config);
-    resolve_effective_theme(&runtime, None, None).0
+    resolve_effective_theme(&runtime, None).0
 }
 
 pub(crate) fn client_palette_for_appearance(
     runtime: &state::ThemeRuntimeConfig,
     appearance: Option<crate::terminal_theme::HostAppearance>,
-    host: &crate::terminal_theme::TerminalTheme,
 ) -> state::Palette {
-    resolve_effective_theme(runtime, appearance, Some(host)).0
+    resolve_effective_theme(runtime, appearance).0
 }
 
 impl App {
@@ -502,7 +463,7 @@ impl App {
         #[cfg(test)]
         let agent_manifest_summaries = Vec::new();
         let theme_runtime = theme_runtime_config(config, true);
-        let (theme_palette, theme_name) = resolve_effective_theme(&theme_runtime, None, None);
+        let (theme_palette, theme_name) = resolve_effective_theme(&theme_runtime, None);
 
         let mut state = AppState {
             terminals: std::collections::HashMap::new(),
@@ -1442,7 +1403,7 @@ mod tests {
     #[test]
     fn theme_auto_switch_is_opt_in_and_preserves_manual_default() {
         let mut config = Config::default();
-        config.theme.name = Some("tokyo-night".to_string());
+        config.theme.name = Some("terminal-blue".to_string());
         config.theme.custom = Some(crate::config::CustomThemeColors {
             light: Some(crate::config::ModeThemeColors {
                 accent: Some("#010203".to_string()),
@@ -1465,14 +1426,14 @@ mod tests {
         );
 
         assert!(!app.state.theme_runtime.auto_switch);
-        assert_eq!(app.state.theme_name, "tokyo-night");
-        assert_eq!(app.state.palette, state::Palette::tokyo_night());
+        assert_eq!(app.state.theme_name, "terminal-blue");
+        assert_eq!(app.state.palette, state::Palette::terminal_blue());
     }
 
     #[test]
     fn theme_auto_switch_uses_sibling_map_and_explicit_appearance() {
         let mut config = Config::default();
-        config.theme.name = Some("tokyo-night".to_string());
+        config.theme.name = Some("terminal-blue".to_string());
         config.theme.auto_switch = true;
         let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(
@@ -1483,20 +1444,23 @@ mod tests {
             crate::api::EventHub::default(),
         );
 
-        assert_eq!(app.state.theme_name, "tokyo-night");
+        assert_eq!(app.state.theme_name, "terminal-blue");
         assert!(app.set_host_terminal_appearance_state(
             Some(crate::terminal_theme::HostAppearance::Light),
             true,
         ));
 
-        assert_eq!(app.state.theme_name, "tokyo-night-day");
-        assert_eq!(app.state.palette, state::Palette::tokyo_night_day());
+        assert_eq!(app.state.theme_name, "terminal-light");
+        assert_eq!(
+            app.state.palette,
+            state::Palette::from_name("terminal-light").unwrap()
+        );
     }
 
     #[test]
     fn theme_auto_switch_applies_custom_overrides_after_active_base() {
         let mut config = Config::default();
-        config.theme.name = Some("gruvbox".to_string());
+        config.theme.name = Some("terminal-dark".to_string());
         config.theme.auto_switch = true;
         config.theme.custom = Some(crate::config::CustomThemeColors {
             accent: Some("#010203".to_string()),
@@ -1516,7 +1480,7 @@ mod tests {
             true,
         );
 
-        assert_eq!(app.state.theme_name, "gruvbox-light");
+        assert_eq!(app.state.theme_name, "terminal-light");
         assert_eq!(
             app.state.palette.accent,
             ratatui::style::Color::Rgb(1, 2, 3)
@@ -1526,7 +1490,7 @@ mod tests {
     #[test]
     fn theme_auto_switch_layers_active_mode_overrides_last() {
         let mut config = Config::default();
-        config.theme.name = Some("gruvbox".to_string());
+        config.theme.name = Some("terminal-dark".to_string());
         config.theme.auto_switch = true;
         config.theme.custom = Some(crate::config::CustomThemeColors {
             accent: Some("#010203".to_string()),

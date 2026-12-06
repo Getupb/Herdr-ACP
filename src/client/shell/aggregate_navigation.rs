@@ -1,6 +1,7 @@
 //! Endpoint-qualified rows shared by aggregate navigation surfaces.
 
 use super::*;
+use crate::i18n::tr;
 use crate::protocol::ClientShellAgent;
 
 #[derive(Clone, Copy)]
@@ -33,7 +34,7 @@ pub(super) fn cached_endpoint_snapshots(
                 .map(|snapshot| CachedEndpointSnapshot {
                     endpoint_index,
                     endpoint_id: &endpoint.endpoint_id,
-                    label: &endpoint.label,
+                    label: endpoint.display_label(),
                     status: endpoint.status,
                     snapshot,
                     agent_recency: &endpoint.agent_recency,
@@ -132,7 +133,7 @@ pub(super) fn aggregate_agent_rows<'a>(
 
     let mut rows = cached_endpoint_snapshots(endpoints)
         .flat_map(|endpoint| {
-            super::agent_sidebar::ordered_agent_pane_ids(endpoint.snapshot, sort)
+            super::agent_sidebar::legacy_ordered_agent_pane_ids(endpoint.snapshot, sort)
                 .into_iter()
                 .filter_map(move |pane_id| {
                     let agent = endpoint
@@ -303,7 +304,8 @@ pub(super) fn navigator_rows(
 
     for endpoint in endpoints {
         let stale = endpoint.status != ClientEndpointStatus::Online;
-        let endpoint_query_matches = !query.is_empty() && text(&endpoint.label);
+        let endpoint_query_matches =
+            !query.is_empty() && (text(endpoint.display_label()) || text(&endpoint.label));
         let mut endpoint_rows = Vec::new();
         if let Some(snapshot) = endpoint.snapshot.as_deref() {
             let agents = snapshot
@@ -369,12 +371,19 @@ pub(super) fn navigator_rows(
                             match name.or(tab_name).or(title) {
                                 Some(label) => label.to_owned(),
                                 None if multiple_tabs => {
-                                    format!("{} · {}", agent_kind.unwrap_or("terminal"), tab.label)
+                                    format!(
+                                        "{} · {}",
+                                        agent_kind.unwrap_or(tr("terminal", "终端")),
+                                        tab.label
+                                    )
                                 }
                                 None => workspace.label.clone(),
                             }
                         } else {
-                            let pane_name = name.or(title).or(agent_kind).unwrap_or("terminal");
+                            let pane_name = name
+                                .or(title)
+                                .or(agent_kind)
+                                .unwrap_or(tr("terminal", "终端"));
                             match tab_name {
                                 Some(tab_name) if tab_name != pane_name => {
                                     format!("{tab_name} · {pane_name} · {}", index + 1)
@@ -446,7 +455,7 @@ pub(super) fn navigator_rows(
             if federated {
                 rows.push(ClientNavigatorRow {
                     depth: 0,
-                    label: endpoint.label.to_owned(),
+                    label: endpoint.display_label().to_owned(),
                     meta: String::new(),
                     detail: String::new(),
                     agent: None,

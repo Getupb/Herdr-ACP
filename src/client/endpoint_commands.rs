@@ -189,7 +189,11 @@ impl EndpointCommands {
                     request_id: command.request_id,
                     result: Err(ClientShellEndpointError {
                         code: Some("endpoint_timeout".into()),
-                        message: "this server did not respond to the action".into(),
+                        message: crate::i18n::tr(
+                            "this server did not respond to the action",
+                            "服务器未响应此次操作",
+                        )
+                        .into(),
                     }),
                 })
             })
@@ -278,8 +282,11 @@ pub(super) fn parse_response(
         }),
         Err(ApiClientError::ErrorResponse(response)) if response.id == expected_id => {
             Err(ClientShellEndpointError {
+                message: crate::app::localized_agent_error(
+                    &response.error.code,
+                    response.error.message,
+                ),
                 code: Some(response.error.code),
-                message: response.error.message,
             })
         }
         Err(ApiClientError::ErrorResponse(response)) => Err(ClientShellEndpointError {
