@@ -8,6 +8,26 @@ Herdr ACP is a native terminal workspace built on [Herdr](https://github.com/her
 
 ![Theme carousel: Terminal Light, Terminal Blue, and Strawberry](docs/screenshots/themes-carousel.gif)
 
+### ACP communication flow
+
+```mermaid
+flowchart TD
+    U["User submits a task in main"] --> M["Lead agent receives the task"]
+    M --> Q{"Delegate?"}
+    Q -->|No| D["Lead agent handles the task"]
+    Q -->|Yes| T["Herdr team coordinator starts or reuses connected ACP sessions"]
+    T -->|Dispatch over ACP| A["Worker A runs a subtask"]
+    T -->|Can run in parallel| B["Worker B runs a subtask"]
+    A -.->|Peer message| R["Coordinator relays or queues"]
+    R -.->|Deliver message| B
+    A -->|Return result| S["Lead agent summarizes results and failures"]
+    B -->|Return result| S
+    D --> F["Reply to the user in main"]
+    S --> F
+```
+
+Dashed arrows show optional peer messaging. Workers do not need to set up links manually. A message does not start a new task: busy workers receive it before finishing their current turn, while idle workers receive it when they next take a task. Only agents with a working ACP connection can accept assignments.
+
 ## Thanks
 
 I’m a big fan of Herdr. It keeps terminals and agent sessions organized, and switching workspaces feels effortless. Thanks to [Herdr’s authors and contributors](https://github.com/herdrdev/herdr/graphs/contributors) for building such a good tool and giving this project a solid foundation.
