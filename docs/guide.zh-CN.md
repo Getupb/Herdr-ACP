@@ -4,11 +4,11 @@
 
 ## 1. 在 Windows 上启动
 
-[v0.0.1](https://github.com/Getupb/Herdr-ACP/releases/tag/v0.0.1) 是源码发布，不含预编译安装包。准备 Git、Node.js、Python 3、`just`、Rust（`rust-toolchain.toml` 指定工具链）、MSVC 构建工具和 Zig 0.16.0。把所需命令加入 PATH，再在 PowerShell 里运行：
+[v0.0.1](https://github.com/Getupb/herdr-acp/releases/tag/v0.0.1) 是源码发布，不含预编译安装包。准备 Git、Node.js、Python 3、`just`、Rust（`rust-toolchain.toml` 指定工具链）、MSVC 构建工具和 Zig 0.16.0。把所需命令加入 PATH，再在 PowerShell 里运行：
 
 ```powershell
-git clone --branch v0.0.1 --depth 1 https://github.com/Getupb/Herdr-ACP.git
-cd Herdr-ACP
+git clone --branch v0.0.1 --depth 1 https://github.com/Getupb/herdr-acp.git
+cd herdr-acp
 just build
 .\Start-Herdr-ACP.cmd
 ```

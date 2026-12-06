@@ -4,11 +4,11 @@
 
 ## 1. Start on Windows
 
-[v0.0.1](https://github.com/Getupb/Herdr-ACP/releases/tag/v0.0.1) is a source release, not a prebuilt installer. Install Git, Node.js, Python 3, `just`, Rust (the toolchain is pinned in `rust-toolchain.toml`), MSVC build tools and Zig 0.16.0. Make the required commands available on your PATH, then run:
+[v0.0.1](https://github.com/Getupb/herdr-acp/releases/tag/v0.0.1) is a source release, not a prebuilt installer. Install Git, Node.js, Python 3, `just`, Rust (the toolchain is pinned in `rust-toolchain.toml`), MSVC build tools and Zig 0.16.0. Make the required commands available on your PATH, then run:
 
 ```powershell
-git clone --branch v0.0.1 --depth 1 https://github.com/Getupb/Herdr-ACP.git
-cd Herdr-ACP
+git clone --branch v0.0.1 --depth 1 https://github.com/Getupb/herdr-acp.git
+cd herdr-acp
 just build
 .\Start-Herdr-ACP.cmd
 ```
