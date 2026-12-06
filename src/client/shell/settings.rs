@@ -65,10 +65,23 @@ pub(super) fn is_protected_theme_preset(id: &str) -> bool {
 }
 
 pub(super) fn theme_choices(prefs: &Appearance) -> Vec<&str> {
-    BUILT_IN_THEME_PRESETS.iter().map(|&(id, _, _)| id)
-        .filter(|id| is_protected_theme_preset(id)
-            || !prefs.hidden_presets.iter().any(|hidden| hidden.as_str() == *id))
-        .chain(prefs.themes.iter().filter(|theme| theme.published).map(|theme| theme.id.as_str()))
+    BUILT_IN_THEME_PRESETS
+        .iter()
+        .map(|&(id, _, _)| id)
+        .filter(|id| {
+            is_protected_theme_preset(id)
+                || !prefs
+                    .hidden_presets
+                    .iter()
+                    .any(|hidden| hidden.as_str() == *id)
+        })
+        .chain(
+            prefs
+                .themes
+                .iter()
+                .filter(|theme| theme.published)
+                .map(|theme| theme.id.as_str()),
+        )
         .collect()
 }
 
@@ -79,22 +92,35 @@ pub(super) fn theme_label(name: &str, prefs: &Appearance) -> String {
     if let Some(theme) = prefs.theme(name) {
         return theme.prompt.clone();
     }
-    BUILT_IN_THEME_PRESETS.iter().find(|&&(id, _, _)| id == name)
+    BUILT_IN_THEME_PRESETS
+        .iter()
+        .find(|&&(id, _, _)| id == name)
         .map(|&(_, en, zh)| tr(en, zh).to_owned())
-        .unwrap_or_else(|| format!("{} {}", tr("Custom", "自定义"), name.strip_prefix("prompt-").unwrap_or(name)))
+        .unwrap_or_else(|| {
+            format!(
+                "{} {}",
+                tr("Custom", "自定义"),
+                name.strip_prefix("prompt-").unwrap_or(name)
+            )
+        })
 }
 
 fn theme_index(name: &str, prefs: &Appearance) -> usize {
     let key = crate::config::canonical_theme_name(name).unwrap_or(name);
     let choices = theme_choices(prefs);
-    choices.iter().position(|candidate| *candidate == key).or_else(|| {
-        let terminal = if Palette::from_name(key).is_some_and(|palette| palette.has_light_background()) {
-            "terminal-light"
-        } else {
-            "terminal-dark"
-        };
-        choices.iter().position(|candidate| *candidate == terminal)
-    }).unwrap_or(0)
+    choices
+        .iter()
+        .position(|candidate| *candidate == key)
+        .or_else(|| {
+            let terminal =
+                if Palette::from_name(key).is_some_and(|palette| palette.has_light_background()) {
+                    "terminal-light"
+                } else {
+                    "terminal-dark"
+                };
+            choices.iter().position(|candidate| *candidate == terminal)
+        })
+        .unwrap_or(0)
 }
 
 fn indicator_index(style: crate::config::StatusIndicatorStyle) -> usize {
@@ -209,8 +235,7 @@ pub(super) fn connection_rows(settings: &ClientSettingsOverlay) -> Vec<Connectio
                 .map(|at| &settings.integrations[at]);
             let provider = if integration.is_some_and(|hook| {
                 hook.available && hook.state == crate::api::schema::IntegrationState::NotInstalled
-            })
-                && provider.cli_state != "installed"
+            }) && provider.cli_state != "installed"
             {
                 let mut detected = provider.clone();
                 detected.cli_state = "installed".into();
@@ -252,7 +277,12 @@ pub(super) fn connection_rows(settings: &ClientSettingsOverlay) -> Vec<Connectio
             });
         }
     }
-    rows.sort_by_cached_key(|row| (cli_status(&row.provider).1, row.provider.name.to_ascii_lowercase()));
+    rows.sort_by_cached_key(|row| {
+        (
+            cli_status(&row.provider).1,
+            row.provider.name.to_ascii_lowercase(),
+        )
+    });
     rows
 }
 
@@ -273,34 +303,40 @@ pub(super) fn select_connection_id(settings: &mut ClientSettingsOverlay, preferr
 
 impl ClientShellState {
     pub(super) fn open_settings_overlay(&mut self) {
-        self.overlay = Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-            section: ClientSettingsSection::Theme,
-            selected: theme_index(&self.config.theme_name, &self.config.appearance),
-            appearance_editor: Default::default(),
-            appearance: self.config.appearance.clone(),
-            original_theme_name: self.config.theme_name.clone(),
-            original_palette: self.config.palette.clone(),
-            theme_preview: None,
-            integrations: Vec::new(),
-            integration_messages: Vec::new(),
-            loading_integrations: false,
-            installing_integrations: false,
-            acp: NativeAcpSettings {
-                language: i18n::language().into(),
-                ..NativeAcpSettings::default()
+        self.overlay = Some(ClientShellOverlay::Settings(Box::new(
+            ClientSettingsOverlay {
+                section: ClientSettingsSection::Theme,
+                selected: theme_index(&self.config.theme_name, &self.config.appearance),
+                appearance_editor: Default::default(),
+                appearance: self.config.appearance.clone(),
+                original_theme_name: self.config.theme_name.clone(),
+                original_palette: self.config.palette.clone(),
+                theme_preview: None,
+                integrations: Vec::new(),
+                integration_messages: Vec::new(),
+                loading_integrations: false,
+                installing_integrations: false,
+                acp: NativeAcpSettings {
+                    language: i18n::language().into(),
+                    ..NativeAcpSettings::default()
+                },
+                acp_message: None,
+                acp_manage: AcpManage {
+                    setup: self.config.startup_onboarding
+                        && self.config.acp_profile
+                        && self.active_endpoint_id.is_local(),
+                    remote_hooks: !self.active_endpoint_id.is_local(),
+                    ..AcpManage::default()
+                },
             },
-            acp_message: None,
-            acp_manage: AcpManage {
-                setup: self.config.startup_onboarding && self.config.acp_profile && self.active_endpoint_id.is_local(),
-                remote_hooks: !self.active_endpoint_id.is_local(),
-                ..AcpManage::default()
-            },
-        }));
+        )));
     }
 
     fn selected_index_for_settings_section(&self, section: ClientSettingsSection) -> usize {
         match section {
-            ClientSettingsSection::Theme => theme_index(&self.config.theme_name, &self.config.appearance),
+            ClientSettingsSection::Theme => {
+                theme_index(&self.config.theme_name, &self.config.appearance)
+            }
             ClientSettingsSection::Indicators => indicator_index(self.config.status_indicators),
             ClientSettingsSection::Sound => usize::from(!self.config.sound_enabled),
             ClientSettingsSection::Toast => toast_index(self.config.toast_delivery),
@@ -410,12 +446,10 @@ impl ClientShellState {
             }
         }
         if matches!(
-            self.overlay,
-            Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-                section: ClientSettingsSection::Theme,
-                ..
-            }))
-        ) {
+                   self.overlay.as_ref(),
+        Some(ClientShellOverlay::Settings(settings)) if matches!(settings.section, ClientSettingsSection::Theme)
+               )
+        {
             self.preview_selected_theme();
         }
     }
@@ -425,13 +459,18 @@ impl ClientShellState {
             return;
         };
         let themes = theme_choices(&settings.appearance);
-        let Some(&name) = themes.get(settings.selected) else { return; };
+        let Some(&name) = themes.get(settings.selected) else {
+            return;
+        };
         settings.theme_preview = Some(name.to_owned());
         self.config.theme_name = name.to_owned();
-        self.config.palette = settings.appearance.theme(name).map(|theme| theme.palette())
-            .unwrap_or_else(|| crate::app::client_palette_for_theme(
-                &self.config.theme_runtime, name,
-            ));
+        self.config.palette = settings
+            .appearance
+            .theme(name)
+            .map(|theme| theme.palette())
+            .unwrap_or_else(|| {
+                crate::app::client_palette_for_theme(&self.config.theme_runtime, name)
+            });
     }
 
     pub(super) fn cancel_settings_overlay(&mut self) {
@@ -496,10 +535,14 @@ impl ClientShellState {
             return;
         }
         let themes = theme_choices(&settings.appearance);
-        let Some(&name) = themes.get(settings.selected) else { return; };
+        let Some(&name) = themes.get(settings.selected) else {
+            return;
+        };
         let name = name.to_owned();
-        if !close && !self.config.theme_runtime.auto_switch
-            && crate::config::canonical_theme_name(&settings.original_theme_name) == Some(name.as_str())
+        if !close
+            && !self.config.theme_runtime.auto_switch
+            && crate::config::canonical_theme_name(&settings.original_theme_name)
+                == Some(name.as_str())
         {
             return;
         }
@@ -535,7 +578,9 @@ impl ClientShellState {
     }
 
     pub(super) fn apply_settings_choice(&mut self, outcome: &mut ClientShellInput) {
-        if self.submit_appearance_prompt(outcome) { return; }
+        if self.submit_appearance_prompt(outcome) {
+            return;
+        }
         let Some(ClientShellOverlay::Settings(settings)) = self.overlay.as_ref() else {
             return;
         };
@@ -787,12 +832,10 @@ impl ClientShellState {
         }
         if code == KeyCode::Esc {
             if !matches!(
-                self.overlay,
-                Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-                    installing_integrations: true,
-                    ..
-                }))
-            ) {
+                           self.overlay.as_ref(),
+            Some(ClientShellOverlay::Settings(settings)) if settings.installing_integrations
+                       )
+            {
                 self.cancel_settings_overlay();
                 outcome.repaint = true;
             }

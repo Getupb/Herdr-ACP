@@ -27,13 +27,13 @@ impl ClientShellState {
             self.host_appearance,
         );
         let active = self.config.appearance.active();
-        let active_name = active.map(|theme| theme.id.as_str())
-            .unwrap_or(&self.config.theme_runtime.manual_name).to_owned();
+        let active_name = active
+            .map(|theme| theme.id.as_str())
+            .unwrap_or(&self.config.theme_runtime.manual_name)
+            .to_owned();
         let effective = active.map(|theme| theme.palette()).unwrap_or(default);
         let preview = if let Some(ClientShellOverlay::Settings(settings)) = self.overlay.as_mut() {
-            settings
-                .original_theme_name
-                .clone_from(&active_name);
+            settings.original_theme_name.clone_from(&active_name);
             settings.original_palette = effective.clone();
             settings.theme_preview.as_deref()
         } else {
@@ -41,9 +41,13 @@ impl ClientShellState {
         };
         let palette = if let Some(name) = preview {
             self.config.theme_name = name.to_owned();
-            self.config.appearance.theme(name).map(|theme| theme.palette()).unwrap_or_else(||
-                crate::app::client_palette_for_theme(&self.config.theme_runtime, name)
-            )
+            self.config
+                .appearance
+                .theme(name)
+                .map(|theme| theme.palette())
+                .unwrap_or_else(|| {
+                    crate::app::client_palette_for_theme(&self.config.theme_runtime, name)
+                })
         } else {
             self.config.theme_name = active_name;
             effective
@@ -145,7 +149,9 @@ impl ClientShellState {
 
 impl ClientShellConfig {
     pub(in crate::client) fn with_appearance(mut self) -> Self {
-        self.appearance = super::appearance::Appearance::load(&self.local_config_path.with_file_name("appearance.json"));
+        self.appearance = super::appearance::Appearance::load(
+            &self.local_config_path.with_file_name("appearance.json"),
+        );
         if let Some(theme) = self.appearance.active() {
             self.theme_name = theme.id.clone();
             self.palette = theme.palette();
@@ -462,7 +468,12 @@ impl ClientShellConfig {
         .min(cols.saturating_sub(1));
         let available = cols.saturating_sub(sidebar_width);
         let outputs = if super::actions::acp_native_tabs_mode() {
-            super::outputs::rail_width(available, rows, outputs_collapsed, (!sidebar_collapsed).then_some(sidebar_width))
+            super::outputs::rail_width(
+                available,
+                rows,
+                outputs_collapsed,
+                (!sidebar_collapsed).then_some(sidebar_width),
+            )
         } else {
             0
         };

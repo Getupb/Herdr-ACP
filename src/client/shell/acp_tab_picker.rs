@@ -32,7 +32,9 @@ impl AcpTabChoice {
 fn valid_adapter_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 40
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 fn tab_choices(snapshot: NativeAcpSettings) -> Vec<AcpTabChoice> {
@@ -59,7 +61,10 @@ fn tab_choices(snapshot: NativeAcpSettings) -> Vec<AcpTabChoice> {
                 .map(|row| {
                     row.name
                         .chars()
-                        .filter(|ch| !ch.is_control() && !matches!(*ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+                        .filter(|ch| {
+                            !ch.is_control()
+                                && !matches!(*ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                        })
                         .take(60)
                         .collect::<String>()
                 })
@@ -135,9 +140,11 @@ impl ClientShellState {
         let result = match loading.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => {
-                Err(tr("The ACP catalog helper stopped.", "ACP 列表读取程序已停止。").into())
-            }
+            Err(TryRecvError::Disconnected) => Err(tr(
+                "The ACP catalog helper stopped.",
+                "ACP 列表读取程序已停止。",
+            )
+            .into()),
         };
         picker.loading = None;
         match result {
@@ -157,10 +164,17 @@ impl ClientShellState {
         };
         outcome.repaint = true;
         if !self.active_endpoint_id.is_local()
-            || self.snapshot.as_deref().is_none_or(|snapshot| snapshot.boot_id != picker.boot_id)
+            || self
+                .snapshot
+                .as_deref()
+                .is_none_or(|snapshot| snapshot.boot_id != picker.boot_id)
         {
             self.report_acp_tab_error(
-                tr("The original local session changed. Open the tab menu again.", "原本机会话已更改，请重新打开新建标签页菜单。").into(),
+                tr(
+                    "The original local session changed. Open the tab menu again.",
+                    "原本机会话已更改，请重新打开新建标签页菜单。",
+                )
+                .into(),
             );
             return;
         }
@@ -235,7 +249,11 @@ impl ClientShellState {
         let point = (mouse.column, mouse.row);
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                if let Some((_, index)) = self.hits.acp_tab_rows.iter().copied()
+                if let Some((_, index)) = self
+                    .hits
+                    .acp_tab_rows
+                    .iter()
+                    .copied()
                     .find(|(rect, _)| super::contains(*rect, point))
                 {
                     self.choose_acp_tab(index, outcome);
@@ -267,7 +285,9 @@ mod tests {
         NativeAcpSettings {
             adapter: Some("doubao".into()),
             adapters: ["codex-acp", "doubao", "codex-acp", "bad id"]
-                .into_iter().map(str::to_owned).collect(),
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
             providers: vec![NativeAcpProvider {
                 id: "codex-acp".into(),
                 name: "Codex".into(),
@@ -322,19 +342,29 @@ mod tests {
             &state.active_endpoint_id,
             &state.config.keybinds,
             &state.config.palette,
-        ).unwrap();
+        )
+        .unwrap();
         state.hits.acp_tab_rows = rendered.acp_tab_rows;
         let codex = state.hits.acp_tab_rows[1].0;
         let mut outcome = ClientShellInput::default();
         assert!(state.route_acp_tab_picker_mouse(
-            MouseEvent { column: codex.x, row: codex.y, kind: MouseEventKind::Down(MouseButton::Left), modifiers: KeyModifiers::NONE },
+            MouseEvent {
+                column: codex.x,
+                row: codex.y,
+                kind: MouseEventKind::Down(MouseButton::Left),
+                modifiers: KeyModifiers::NONE
+            },
             &mut outcome,
         ));
         assert!(state.overlay.is_none());
-        let [ClientShellAction::OpenLocalAcpTab { params, label, .. }] = outcome.actions.as_slice() else {
+        let [ClientShellAction::OpenLocalAcpTab { params, label, .. }] = outcome.actions.as_slice()
+        else {
             panic!("picker did not request a real ACP tab");
         };
-        assert_eq!(params.env.get("HERDR_ACP_TAB_LEAD").map(String::as_str), Some("codex-acp"));
+        assert_eq!(
+            params.env.get("HERDR_ACP_TAB_LEAD").map(String::as_str),
+            Some("codex-acp")
+        );
         assert_eq!(params.cwd.as_deref(), Some("/repo"));
         assert_eq!(params.workspace_id.as_deref(), Some("ws_1"));
         assert_eq!(label.as_deref(), Some("Codex"));
@@ -349,7 +379,10 @@ mod tests {
         let [ClientShellAction::Endpoint { request, .. }] = outcome.actions.as_slice() else {
             panic!("plain choice must request a normal terminal tab");
         };
-        assert!(matches!(request.method, crate::api::schema::Method::TabCreate(_)));
+        assert!(matches!(
+            request.method,
+            crate::api::schema::Method::TabCreate(_)
+        ));
 
         let mut state = picker_shell();
         let mut outcome = ClientShellInput::default();

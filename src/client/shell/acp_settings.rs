@@ -196,9 +196,21 @@ impl ClientShellState {
                 }
             }
             AcpUiAction::Logout => {
-                let Some(row) = row.filter(|r| local && r.can_login && r.login_state == "logged-in" && settings.acp_manage.page == AcpPage::Cli) else { return; };
+                let Some(row) = row.filter(|r| {
+                    local
+                        && r.can_login
+                        && r.login_state == "logged-in"
+                        && settings.acp_manage.page == AcpPage::Cli
+                }) else {
+                    return;
+                };
                 settings.acp_manage.confirm = Some(AcpUiAction::Logout);
-                settings.acp_manage.proposal = Some(NativeAcpProposal { id: row.id.clone(), action: "logout".into(), command: String::new(), args: Vec::new() });
+                settings.acp_manage.proposal = Some(NativeAcpProposal {
+                    id: row.id.clone(),
+                    action: "logout".into(),
+                    command: String::new(),
+                    args: Vec::new(),
+                });
                 return;
             }
             AcpUiAction::Login => {
@@ -212,7 +224,8 @@ impl ClientShellState {
                     );
                     return;
                 }
-                let Some(row) = row.filter(|row| row.can_login && row.login_state != "logged-in") else {
+                let Some(row) = row.filter(|row| row.can_login && row.login_state != "logged-in")
+                else {
                     settings.acp_message = Some(
                         tr(
                             "There is no built-in sign-in action for this CLI.",
@@ -235,11 +248,19 @@ impl ClientShellState {
                 }) else {
                     return;
                 };
-                let Some(lead) = settings.acp.adapter.as_ref().filter(|id| settings.acp.adapters.contains(id)) else {
-                    settings.acp_message = Some(tr(
-                        "Choose an available main agent before requesting assistance.",
-                        "请先选择一个可用的主智能体，再请求协助。",
-                    ).into());
+                let Some(lead) = settings
+                    .acp
+                    .adapter
+                    .as_ref()
+                    .filter(|id| settings.acp.adapters.contains(id))
+                else {
+                    settings.acp_message = Some(
+                        tr(
+                            "Choose an available main agent before requesting assistance.",
+                            "请先选择一个可用的主智能体，再请求协助。",
+                        )
+                        .into(),
+                    );
                     return;
                 };
                 settings.acp_manage.confirm = Some(AcpUiAction::Assist);
@@ -264,17 +285,32 @@ impl ClientShellState {
                     return;
                 };
                 if confirm == AcpUiAction::Logout {
-                    let Some(provider) = settings.acp.providers.iter().find(|p| local && p.id == target && p.can_login && p.login_state == "logged-in") else { return; };
+                    let Some(provider) = settings.acp.providers.iter().find(|p| {
+                        local && p.id == target && p.can_login && p.login_state == "logged-in"
+                    }) else {
+                        return;
+                    };
                     let (id, name) = (provider.id.clone(), provider.name.clone());
                     self.open_cli_login_tab(&id, &name, true, outcome);
                     return;
                 }
                 if confirm == AcpUiAction::Assist {
-                    let Some(staged) = proposal.as_ref().filter(|p| p.action == "assist-request") else {
+                    let Some(staged) = proposal.as_ref().filter(|p| p.action == "assist-request")
+                    else {
                         return;
                     };
-                    let Some(expected_lead) = staged.args.first().filter(|lead| settings.acp.adapter.as_ref() == Some(*lead)) else {
-                        settings.acp_message = Some(tr("The main agent changed. Confirm again.", "主智能体已变更，请重新确认。").into());
+                    let Some(expected_lead) = staged
+                        .args
+                        .first()
+                        .filter(|lead| settings.acp.adapter.as_ref() == Some(*lead))
+                    else {
+                        settings.acp_message = Some(
+                            tr(
+                                "The main agent changed. Confirm again.",
+                                "主智能体已变更，请重新确认。",
+                            )
+                            .into(),
+                        );
                         return;
                     };
                     if !local || settings.acp_manage.page != AcpPage::Acp {
@@ -285,17 +321,26 @@ impl ClientShellState {
                 } else if let Some(reviewed) = proposal.as_ref().filter(|p| {
                     confirm == AcpUiAction::Create && p.action == "create" && !p.command.is_empty()
                 }) {
-                    vec!["create".into(), target.into(), reviewed.command.clone(),
-                        serde_json::to_string(&reviewed.args).unwrap_or_default()]
+                    vec![
+                        "create".into(),
+                        target.into(),
+                        reviewed.command.clone(),
+                        serde_json::to_string(&reviewed.args).unwrap_or_default(),
+                    ]
                 } else {
-                let operation = match confirm {
-                    AcpUiAction::Download if proposal.is_none() && row.is_some_and(|r| r.cli_state == "installed") => "download-guide",
-                    AcpUiAction::Download => "download",
-                    AcpUiAction::Create => "create",
-                    AcpUiAction::InstallWrapper => "install-wrapper",
-                    _ => return,
-                };
-                vec![operation.into(), target.into()]
+                    let operation = match confirm {
+                        AcpUiAction::Download
+                            if proposal.is_none()
+                                && row.is_some_and(|r| r.cli_state == "installed") =>
+                        {
+                            "download-guide"
+                        }
+                        AcpUiAction::Download => "download",
+                        AcpUiAction::Create => "create",
+                        AcpUiAction::InstallWrapper => "install-wrapper",
+                        _ => return,
+                    };
+                    vec![operation.into(), target.into()]
                 }
             }
             AcpUiAction::Create
@@ -315,7 +360,9 @@ impl ClientShellState {
                         "adapter"
                     }
                     AcpUiAction::Download
-                        if local && settings.acp_manage.page == AcpPage::Cli && row.download.is_some() =>
+                        if local
+                            && settings.acp_manage.page == AcpPage::Cli
+                            && row.download.is_some() =>
                     {
                         settings.acp_manage.confirm = Some(AcpUiAction::Download);
                         return;
@@ -430,7 +477,9 @@ impl ClientShellState {
                     (cli, acp)
                 });
 
-                let setup_complete = settings.acp_manage.setup && action == AcpUiAction::SetLead && snapshot.error.is_none();
+                let setup_complete = settings.acp_manage.setup
+                    && action == AcpUiAction::SetLead
+                    && snapshot.error.is_none();
                 let initial = settings.acp.providers.is_empty();
                 let old = selected_connection_id(settings);
                 let submitted = if action == AcpUiAction::Submit && snapshot.error.is_none() {
@@ -503,7 +552,13 @@ impl ClientShellState {
         true
     }
 
-    fn open_cli_login_tab(&mut self, provider: &str, name: &str, logout: bool, outcome: &mut ClientShellInput) {
+    fn open_cli_login_tab(
+        &mut self,
+        provider: &str,
+        name: &str,
+        logout: bool,
+        outcome: &mut ClientShellInput,
+    ) {
         use crate::api::schema::{PluginPaneOpenParams, PluginPanePlacement};
         let Some(snapshot) = self.snapshot.as_ref().filter(|_| {
             self.active_endpoint_id.is_local() && self.endpoint_is_online(&self.active_endpoint_id)
@@ -520,7 +575,10 @@ impl ClientShellState {
             return;
         };
         let mut env = HashMap::from([("HERDR_ACP_LOGIN_PROVIDER".into(), provider.into())]);
-        env.insert("HERDR_ACP_ACCOUNT_ACTION".into(), if logout { "logout" } else { "login" }.into());
+        env.insert(
+            "HERDR_ACP_ACCOUNT_ACTION".into(),
+            if logout { "logout" } else { "login" }.into(),
+        );
         if let Ok(path) = std::env::var("HERDR_ACP_TERMINAL_SETTINGS") {
             env.insert("HERDR_ACP_TERMINAL_SETTINGS".into(), path);
         }
@@ -539,7 +597,14 @@ impl ClientShellState {
                 focus: false,
                 env,
             }),
-            label: Some(format!("{} {name}", if logout { tr("Sign out:", "退出登录：") } else { tr("Sign in:", "登录：") })),
+            label: Some(format!(
+                "{} {name}",
+                if logout {
+                    tr("Sign out:", "退出登录：")
+                } else {
+                    tr("Sign in:", "登录：")
+                }
+            )),
             focus: true,
             workspace_main: None,
         });
@@ -589,25 +654,43 @@ mod tests {
 
     #[test]
     fn clean_acp_profile_starts_in_language_and_completes_after_saving_main() {
-        let path = std::env::temp_dir().join(format!("herdr-acp-first-run-{}.toml", std::process::id()));
-        let mut config = ClientShellConfig::from_config(&Config::default()).with_startup_onboarding(true);
+        let path =
+            std::env::temp_dir().join(format!("herdr-acp-first-run-{}.toml", std::process::id()));
+        let mut config =
+            ClientShellConfig::from_config(&Config::default()).with_startup_onboarding(true);
         config.local_config_path = path.clone();
         config.acp_profile = true;
         let mut state = ClientShellState::new(config);
         state.set_snapshot(Box::new(super::super::tests::snapshot()));
-        assert!(matches!(&state.overlay, Some(ClientShellOverlay::Settings(s))
-            if s.section == ClientSettingsSection::AcpLanguage && s.acp_manage.setup));
+        assert!(
+            matches!(&state.overlay, Some(ClientShellOverlay::Settings(s))
+            if s.section == ClientSettingsSection::AcpLanguage && s.acp_manage.setup)
+        );
         let mut outcome = ClientShellInput::default();
         state.open_connection_cli(&mut outcome);
-        assert!(matches!(&state.overlay, Some(ClientShellOverlay::Settings(s))
-            if s.section == ClientSettingsSection::Connections && s.acp_manage.page == AcpPage::Cli));
-        queue_helper_reply(&mut state, AcpUiAction::SetLead, None, serde_json::json!({"error":"unavailable"}));
+        assert!(
+            matches!(&state.overlay, Some(ClientShellOverlay::Settings(s))
+            if s.section == ClientSettingsSection::Connections && s.acp_manage.page == AcpPage::Cli)
+        );
+        queue_helper_reply(
+            &mut state,
+            AcpUiAction::SetLead,
+            None,
+            serde_json::json!({"error":"unavailable"}),
+        );
         state.tick_acp_settings(&mut outcome);
         assert!(state.config.startup_onboarding);
-        queue_helper_reply(&mut state, AcpUiAction::SetLead, None, serde_json::json!({"adapter":"fixture"}));
+        queue_helper_reply(
+            &mut state,
+            AcpUiAction::SetLead,
+            None,
+            serde_json::json!({"adapter":"fixture"}),
+        );
         state.tick_acp_settings(&mut outcome);
         assert!(!state.config.startup_onboarding);
-        assert!(std::fs::read_to_string(&path).unwrap().contains("onboarding = false"));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("onboarding = false"));
         std::fs::remove_file(path).unwrap();
     }
 
@@ -615,7 +698,9 @@ mod tests {
     fn cli_logout_only_opens_the_account_tab_after_confirmation() {
         let mut state = state_with_missing_provider();
         state.set_snapshot(Box::new(super::super::tests::snapshot()));
-        let Some(ClientShellOverlay::Settings(s)) = state.overlay.as_mut() else { panic!() };
+        let Some(ClientShellOverlay::Settings(s)) = state.overlay.as_mut() else {
+            panic!()
+        };
         s.acp_manage.page = AcpPage::Cli;
         let provider = &mut s.acp.providers[0];
         provider.cli_state = "installed".into();
@@ -629,8 +714,10 @@ mod tests {
         state.handle_acp_action(AcpUiAction::Logout, &mut outcome);
         assert!(outcome.actions.is_empty());
         state.handle_acp_action(AcpUiAction::Accept, &mut outcome);
-        assert!(matches!(&outcome.actions[..], [ClientShellAction::OpenLocalAcpTab { params, .. }]
-            if params.env["HERDR_ACP_LOGIN_PROVIDER"] == "example" && params.env["HERDR_ACP_ACCOUNT_ACTION"] == "logout"));
+        assert!(
+            matches!(&outcome.actions[..], [ClientShellAction::OpenLocalAcpTab { params, .. }]
+            if params.env["HERDR_ACP_LOGIN_PROVIDER"] == "example" && params.env["HERDR_ACP_ACCOUNT_ACTION"] == "logout")
+        );
     }
 
     #[test]
@@ -727,8 +814,10 @@ mod tests {
         };
         settings.acp_manage.confirm = Some(AcpUiAction::Assist);
         settings.acp_manage.proposal = Some(NativeAcpProposal {
-            id: "example".into(), action: "manual-guide".into(),
-            command: "must-not-run".into(), args: vec!["advice".into()],
+            id: "example".into(),
+            action: "manual-guide".into(),
+            command: "must-not-run".into(),
+            args: vec!["advice".into()],
         });
         let mut outcome = ClientShellInput::default();
         state.handle_acp_action(AcpUiAction::Accept, &mut outcome);

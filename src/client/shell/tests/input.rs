@@ -161,7 +161,8 @@ dark_name = "terminal-dark"
     assert_eq!(state.config.palette, light);
 
     let select = |name| {
-        crate::client::shell::settings::theme_choices(&Default::default()).iter()
+        crate::client::shell::settings::theme_choices(&Default::default())
+            .iter()
             .position(|candidate| *candidate == name)
             .unwrap()
     };
@@ -205,7 +206,8 @@ fn settings_cancel_after_config_reload_keeps_rollback_name_and_palette_together(
             HostAppearance::Light,
         )]);
         state.open_settings_overlay();
-        let preview_index = crate::client::shell::settings::theme_choices(&Default::default()).iter()
+        let preview_index = crate::client::shell::settings::theme_choices(&Default::default())
+            .iter()
             .position(|name| *name == "terminal-blue")
             .unwrap();
         state.select_settings_choice(preview_index);
@@ -230,7 +232,10 @@ fn settings_cancel_after_config_reload_keeps_rollback_name_and_palette_together(
         let Some(ClientShellOverlay::Settings(settings)) = state.overlay.as_ref() else {
             panic!("expected Settings to reopen");
         };
-        assert_eq!(crate::client::shell::settings::theme_choices(&settings.appearance)[settings.selected], "blueberry-impression");
+        assert_eq!(
+            crate::client::shell::settings::theme_choices(&settings.appearance)[settings.selected],
+            "blueberry-impression"
+        );
     }
 }
 
@@ -241,7 +246,9 @@ fn named_theme_choices_keep_the_same_ids_for_preview_and_reopening() {
     let mut config = Config::default();
     config.theme.name = Some("latte".into());
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
-    state.handle_raw_events(vec![RawInputEvent::HostColorSchemeChanged(HostAppearance::Light)]);
+    state.handle_raw_events(vec![RawInputEvent::HostColorSchemeChanged(
+        HostAppearance::Light,
+    )]);
     state.open_settings_overlay();
     let Some(ClientShellOverlay::Settings(settings)) = state.overlay.as_ref() else {
         panic!("expected Settings to open");

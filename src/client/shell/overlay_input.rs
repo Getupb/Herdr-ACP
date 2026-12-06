@@ -460,7 +460,10 @@ impl ClientShellState {
     }
 
     pub(super) fn insert_overlay_text(&mut self, text: &str) -> bool {
-        if self.insert_appearance_text(text) || self.insert_acp_settings_text(text) || self.insert_worktree_overlay_text(text) {
+        if self.insert_appearance_text(text)
+            || self.insert_acp_settings_text(text)
+            || self.insert_worktree_overlay_text(text)
+        {
             return true;
         }
         match self.overlay.as_mut() {

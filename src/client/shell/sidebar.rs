@@ -56,12 +56,15 @@ pub(crate) fn render_collapsed_sidebar(
     state: &mut ShellRenderState<'_>,
     hits: &mut ShellHitMap,
 ) {
-    let selected_workspace_id = state.selected_workspace_id.map(|target| target.workspace_id.as_str());
+    let selected_workspace_id = state
+        .selected_workspace_id
+        .map(|target| target.workspace_id.as_str());
     let palette = &config.palette;
     let selection_background = workspace_selection_background(palette);
     let active_background = workspace_active_background(palette, selected_workspace_id.is_some());
     render_sidebar_background(buffer, area, palette);
-    let (workspace_area, divider_y, detail_area) = collapsed_sidebar_sections(area, state.sidebar_section_split);
+    let (workspace_area, divider_y, detail_area) =
+        collapsed_sidebar_sections(area, state.sidebar_section_split);
     hits.workspace_body = workspace_area;
     let workspace_height = usize::from(workspace_area.height);
     hits.workspace_max_scroll = snapshot.workspaces.len().saturating_sub(workspace_height);
@@ -76,7 +79,11 @@ pub(crate) fn render_collapsed_sidebar(
         } else {
             None
         };
-        if let Some(row) = snapshot.workspaces.iter().position(|ws| reveal == Some(ws.workspace_id.as_str())) {
+        if let Some(row) = snapshot
+            .workspaces
+            .iter()
+            .position(|ws| reveal == Some(ws.workspace_id.as_str()))
+        {
             if row < *state.workspace_scroll {
                 *state.workspace_scroll = row;
             } else if row >= state.workspace_scroll.saturating_add(workspace_height) {
@@ -162,7 +169,12 @@ pub(crate) fn render_collapsed_sidebar(
     hits.agent_max_scroll = agents.len().saturating_sub(agent_height);
     *state.agent_scroll = (*state.agent_scroll).min(hits.agent_max_scroll);
     let start = *state.agent_scroll;
-    for (index, pane_id) in agents.into_iter().enumerate().skip(start).take(agent_height) {
+    for (index, pane_id) in agents
+        .into_iter()
+        .enumerate()
+        .skip(start)
+        .take(agent_height)
+    {
         let Some(agent) = snapshot
             .agents
             .iter()
@@ -280,8 +292,16 @@ pub(in crate::client::shell) fn render_workspace_controls(
         hits.new_workspace = rect;
         if show_open {
             let open_rect = Rect::new(rect.x.saturating_sub(open_width + 2), rect.y, open_width, 1);
-            put_text(buffer, open_rect.x, open_rect.y, open_rect.width, open,
-                Style::default().fg(palette.accent).add_modifier(Modifier::BOLD));
+            put_text(
+                buffer,
+                open_rect.x,
+                open_rect.y,
+                open_rect.width,
+                open,
+                Style::default()
+                    .fg(palette.accent)
+                    .add_modifier(Modifier::BOLD),
+            );
             hits.open_workspace = open_rect;
         }
         width + if show_open { open_width + 2 } else { 0 }
@@ -377,7 +397,9 @@ pub(crate) fn render_sidebar(
         workspace_area.x,
         workspace_area.y.saturating_add(WORKSPACE_HEADER_ROWS),
         workspace_area.width,
-        workspace_area.height.saturating_sub(WORKSPACE_HEADER_ROWS + 1),
+        workspace_area
+            .height
+            .saturating_sub(WORKSPACE_HEADER_ROWS + 1),
     );
     hits.workspace_body = body;
     let row_heights = entries
@@ -505,10 +527,10 @@ pub(crate) fn render_sidebar(
         super::scroll::render_list_scrollbar(buffer, track, metrics, palette);
     }
 
-    if let Some(row) = state.workspace_drop_indicator_row.filter(|row| {
-        *row >= workspace_area.y.saturating_add(1)
-            && *row < workspace_area.bottom()
-    }) {
+    if let Some(row) = state
+        .workspace_drop_indicator_row
+        .filter(|row| *row >= workspace_area.y.saturating_add(1) && *row < workspace_area.bottom())
+    {
         put_text(
             buffer,
             body.x,

@@ -239,11 +239,25 @@ fn theme_runtime_config(
     use_legacy_ui_accent: bool,
 ) -> state::ThemeRuntimeConfig {
     let resolve = |name: Option<&str>, default, fallback| {
-        name.map_or(default, |id| crate::config::canonical_theme_name(id).unwrap_or(fallback))
+        name.map_or(default, |id| {
+            crate::config::canonical_theme_name(id).unwrap_or(fallback)
+        })
     };
-    let manual = resolve(config.theme.name.as_deref(), "terminal-dark", "terminal-dark");
-    let dark = if manual == "terminal-blue" { manual } else { "terminal-dark" };
-    let light = if manual == dark { "terminal-light" } else { manual };
+    let manual = resolve(
+        config.theme.name.as_deref(),
+        "terminal-dark",
+        "terminal-dark",
+    );
+    let dark = if manual == "terminal-blue" {
+        manual
+    } else {
+        "terminal-dark"
+    };
+    let light = if manual == dark {
+        "terminal-light"
+    } else {
+        manual
+    };
     state::ThemeRuntimeConfig {
         manual_name: manual.into(),
         dark_name: resolve(config.theme.dark_name.as_deref(), dark, "terminal-dark").into(),
@@ -1644,7 +1658,10 @@ mod tests {
         let path = temp_config_path("startup-stale-update-notes");
         std::env::set_var(crate::config::CONFIG_PATH_ENV_VAR, &path);
 
-        crate::release_notes::save_pending("0.4.9", "### Changed\n- One").unwrap();
+        // Use a version older than both the upstream and independently versioned ACP releases.
+        let older = "0.0.0";
+        assert!(crate::update::Version::parse(older).unwrap() < crate::update::Version::current());
+        crate::release_notes::save_pending(older, "### Changed\n- One").unwrap();
 
         let app = test_app();
 
