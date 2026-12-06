@@ -1658,7 +1658,10 @@ mod tests {
         let path = temp_config_path("startup-stale-update-notes");
         std::env::set_var(crate::config::CONFIG_PATH_ENV_VAR, &path);
 
-        crate::release_notes::save_pending("0.4.9", "### Changed\n- One").unwrap();
+        // Use a version older than both the upstream and independently versioned ACP releases.
+        let older = "0.0.0";
+        assert!(crate::update::Version::parse(older).unwrap() < crate::update::Version::current());
+        crate::release_notes::save_pending(older, "### Changed\n- One").unwrap();
 
         let app = test_app();
 
