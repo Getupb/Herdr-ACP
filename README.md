@@ -6,7 +6,7 @@
 
 Herdr ACP 是基于 [Herdr](https://github.com/herdrdev/herdr) 的原生终端工作区。通过 ACP，多个智能体可以在同一个终端里组队、分工并互相通信。CLI 登录、模型设置和任务输出各有统一入口，不必来回切工具。欢迎体验！
 
-![主题轮播：终端浅色、终端蓝色、草莓印象](docs/screenshots/themes-carousel.gif)
+![六张界面截图轮播：三种自定义背景与终端浅色、终端蓝色、草莓印象](docs/screenshots/themes-carousel.gif)
 
 ### ACP 通信流程
 

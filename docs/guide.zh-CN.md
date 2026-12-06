@@ -68,4 +68,12 @@ just build
 
 ![图 8：草莓印象预设](screenshots/08-strawberry.png)
 
+以下是三种自定义背景示例。
+
+![图 9：自定义背景 1](screenshots/09-custom-background-1.png)
+
+![图 10：自定义背景 2](screenshots/10-custom-background-2.png)
+
+![图 11：自定义背景 3](screenshots/11-custom-background-3.png)
+
 截图来自中文界面，窗口标题与个人目录路径已移除。更多调试入口见 [ACP Team 扩展说明](../extensions/acp-team/README.zh-CN.md)。

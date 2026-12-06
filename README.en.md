@@ -6,7 +6,7 @@
 
 Herdr ACP is a native terminal workspace built on [Herdr](https://github.com/herdrdev/herdr). ACP lets agents team up, delegate and message one another inside the same terminal. CLI sign-in, model settings and task outputs are easy to find without switching tools. Give it a try!
 
-![Theme carousel: Terminal Light, Terminal Blue, and Strawberry](docs/screenshots/themes-carousel.gif)
+![Six workspace screenshots: three custom backgrounds, Terminal Light, Terminal Blue, and Strawberry](docs/screenshots/themes-carousel.gif)
 
 ### ACP communication flow
 
@@ -56,7 +56,7 @@ After building, run `.\Start-Herdr-ACP.cmd` from the project directory, or doubl
 
 ## Docs
 
-[English illustrated guide](docs/guide.en.md) · [中文图文操作说明](docs/guide.zh-CN.md) · [ACP extension and diagnostics (Chinese)](extensions/acp-team/README.zh-CN.md)
+[English illustrated guide](docs/guide.en.md) · [ACP extension and diagnostics](extensions/acp-team/README.en.md)
 
 ## License
 

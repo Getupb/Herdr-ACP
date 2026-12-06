@@ -68,4 +68,12 @@ Open **Settings → Theme → 1 Presets**. Selecting a theme applies it immediat
 
 ![Figure 8: Strawberry Impression preset](screenshots/08-strawberry.png)
 
+Here are three examples of custom backgrounds.
+
+![Figure 9: Custom background 1](screenshots/09-custom-background-1.png)
+
+![Figure 10: Custom background 2](screenshots/10-custom-background-2.png)
+
+![Figure 11: Custom background 3](screenshots/11-custom-background-3.png)
+
 The screenshots use the Chinese UI. Window titles and personal paths were removed. For additional diagnostic commands, see the [ACP Team extension notes (Chinese)](../extensions/acp-team/README.zh-CN.md).
