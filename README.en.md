@@ -30,7 +30,11 @@ Dashed arrows show optional peer messaging. Workers do not need to set up links 
 
 ## Thanks
 
-I’m a big fan of Herdr. It keeps terminals and agent sessions organized, and switching workspaces feels effortless. Thanks to [Herdr’s authors and contributors](https://github.com/herdrdev/herdr/graphs/contributors) for building such a good tool and giving this project a solid foundation.
+Thanks to [Herdr’s authors and contributors](https://github.com/herdrdev/herdr/graphs/contributors) for building the native terminal workspace this project is based on.
+
+Herdr ACP adds multi-agent communication. The lead agent can delegate tasks and collect results as needed, and team members can message one another. Users no longer have to relay messages between sessions themselves.
+
+The workspace remains flexible: users can change themes and configure CLI and ACP connections manually instead of relying on the built-in list. Users in mainland China can manage the AI tools available to them in one workspace, based on their network access and accounts, and add new tools or adapters later.
 
 ## Install
 
