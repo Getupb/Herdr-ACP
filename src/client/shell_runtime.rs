@@ -100,7 +100,8 @@ pub(super) fn open_local_acp_tab(
         })
     });
     if rename_error.is_none() {
-        if let Some(shell::WorkspaceMain::Fresh { tab, pane }) = workspace_main {
+        if let Some(shell::WorkspaceMain::Fresh(placeholder)) = workspace_main {
+            let (tab, pane) = *placeholder;
             // A stock server creates a shell before it can host a plugin tab.
             // Retire only that background shell, never any pre-existing tab.
             let old = request(

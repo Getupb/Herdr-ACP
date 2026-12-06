@@ -395,13 +395,9 @@ fn onboarding_completion_persists_and_opens_endpoint_integrations() {
     let outcome = state.handle_input_bytes(b"\r");
 
     assert!(matches!(
-        state.overlay,
-        Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-            section: ClientSettingsSection::Connections,
-            loading_integrations: true,
-            ..
-        }))
-    ));
+           state.overlay.as_ref(),
+    Some(ClientShellOverlay::Settings(settings)) if matches!(settings.section, ClientSettingsSection::Connections) && settings.loading_integrations
+       ));
     assert!(matches!(
         &outcome.actions[..],
         [ClientShellAction::Endpoint { request, .. }]
@@ -418,12 +414,9 @@ fn onboarding_completion_persists_and_opens_endpoint_integrations() {
         state.set_pane_surface(surface());
         let outcome = state.handle_input_bytes(input);
         assert!(matches!(
-            state.overlay,
-            Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-                section: ClientSettingsSection::Connections,
-                ..
-            }))
-        ));
+                   state.overlay.as_ref(),
+        Some(ClientShellOverlay::Settings(settings)) if matches!(settings.section, ClientSettingsSection::Connections)
+               ));
         assert_eq!(outcome.actions.len(), 1);
     }
 
@@ -440,12 +433,9 @@ fn onboarding_completion_persists_and_opens_endpoint_integrations() {
         modifiers: KeyModifiers::NONE,
     })]);
     assert!(matches!(
-        state.overlay,
-        Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-            section: ClientSettingsSection::Connections,
-            ..
-        }))
-    ));
+           state.overlay.as_ref(),
+    Some(ClientShellOverlay::Settings(settings)) if matches!(settings.section, ClientSettingsSection::Connections)
+       ));
     assert_eq!(click.actions.len(), 1);
 
     let unreadable_path = path.with_extension("dir");
@@ -457,12 +447,9 @@ fn onboarding_completion_persists_and_opens_endpoint_integrations() {
     state.set_pane_surface(surface());
     let failed_write = state.handle_input_bytes(b"\r");
     assert!(matches!(
-        state.overlay,
-        Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-            section: ClientSettingsSection::Connections,
-            ..
-        }))
-    ));
+           state.overlay.as_ref(),
+    Some(ClientShellOverlay::Settings(settings)) if matches!(settings.section, ClientSettingsSection::Connections)
+       ));
     assert_eq!(failed_write.actions.len(), 1);
     assert!(state
         .config_diagnostic
@@ -495,13 +482,9 @@ fn unavailable_integration_list_does_not_wedge_settings() {
 
     assert!(outcome.actions.is_empty());
     assert!(matches!(
-        state.overlay,
-        Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-            section: ClientSettingsSection::Connections,
-            loading_integrations: false,
-            ..
-        }))
-    ));
+           state.overlay.as_ref(),
+    Some(ClientShellOverlay::Settings(settings)) if matches!(settings.section, ClientSettingsSection::Connections) && !settings.loading_integrations
+       ));
     assert!(state
         .visible_endpoint_notice
         .as_ref()
@@ -1188,12 +1171,9 @@ fn client_settings_preview_restore_and_endpoint_integrations_are_owned_by_overla
     let open = state.handle_input_bytes(b"\r");
     assert!(open.actions.is_empty());
     assert!(matches!(
-        state.overlay,
-        Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-            section: ClientSettingsSection::Theme,
-            ..
-        }))
-    ));
+           state.overlay.as_ref(),
+    Some(ClientShellOverlay::Settings(settings)) if matches!(settings.section, ClientSettingsSection::Theme)
+       ));
     let original_theme = state.config.theme_name.clone();
     let original_palette = state.config.palette.clone();
     state.handle_input_bytes(b"j");
@@ -1348,14 +1328,9 @@ fn client_settings_preview_restore_and_endpoint_integrations_are_owned_by_overla
             if matches!(request.method, crate::api::schema::Method::IntegrationList(_))
     ));
     assert!(matches!(
-        state.overlay,
-        Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-            loading_integrations: true,
-            installing_integrations: false,
-            ref integration_messages,
-            ..
-        })) if integration_messages == &["installed codex"]
-    ));
+           state.overlay.as_ref(),
+    Some(ClientShellOverlay::Settings(settings)) if settings.loading_integrations && !settings.installing_integrations && settings.integration_messages == ["installed codex"]
+       ));
 }
 
 #[test]

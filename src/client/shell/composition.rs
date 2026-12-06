@@ -19,53 +19,6 @@ fn restore_mode_bar(
     }
 }
 
-#[cfg(test)]
-mod preset_pane_tests {
-    use super::*;
-    use ratatui::style::Color;
-
-    #[test]
-    fn preset_colors_only_default_cells_inside_a_pane() {
-        let area = Rect::new(0, 0, 6, 4);
-        let mut b = Buffer::empty(area);
-        b[(3, 1)].set_bg(Color::Blue);
-        b[(4, 1)].set_fg(Color::Green);
-        let mut frame = FrameData::from_ratatui_buffer(&b, None);
-        let palette = Palette::from_name("terminal-light").unwrap();
-        tint_default_pane_cells(&mut frame, Rect::new(2, 1, 3, 2), &palette);
-        let b = frame.to_ratatui_buffer().unwrap();
-        assert_eq!(
-            (b[(2, 1)].fg, b[(2, 1)].bg),
-            (palette.text, palette.panel_bg)
-        );
-        assert_eq!(b[(3, 1)].bg, Color::Blue);
-        assert_eq!(b[(4, 1)].fg, Color::Green);
-        assert_eq!(b[(1, 1)].bg, Color::Reset);
-        for (name, expected) in [
-            ("terminal-blue", Color::Rgb(1, 36, 86)),
-            ("terminal-light", Color::Rgb(255, 255, 255)),
-            ("terminal-dark", Color::Rgb(12, 12, 12)),
-        ] {
-            let mut frame = FrameData::from_ratatui_buffer(&Buffer::empty(area), None);
-            let palette = Palette::from_name(name).unwrap();
-            tint_default_pane_cells(&mut frame, area, &palette);
-            let buf = frame.to_ratatui_buffer().unwrap();
-            assert_eq!(buf[(2, 1)].bg, expected, "{name}");
-            assert_eq!(buf[(2, 1)].fg, palette.text, "{name}");
-        }
-        let mut frame = FrameData::from_ratatui_buffer(&Buffer::empty(area), None);
-        tint_default_pane_cells(
-            &mut frame,
-            area,
-            &Palette {
-                panel_bg: Color::Reset,
-                ..Palette::terminal_dark()
-            },
-        );
-        assert_eq!(frame.to_ratatui_buffer().unwrap()[(2, 1)].bg, Color::Reset);
-    }
-}
-
 pub(super) fn preset_pane_colors(palette: &Palette) -> Option<(u32, u32)> {
     (palette.panel_bg != ratatui::style::Color::Reset).then(|| {
         (
@@ -971,5 +924,52 @@ fn client_popup_size(size: crate::protocol::ClientShellPopupSize) -> crate::popu
         crate::protocol::ClientShellPopupSize::Percent(percent) => {
             crate::popup_size::PopupSize::Percent(percent)
         }
+    }
+}
+
+#[cfg(test)]
+mod preset_pane_tests {
+    use super::*;
+    use ratatui::style::Color;
+
+    #[test]
+    fn preset_colors_only_default_cells_inside_a_pane() {
+        let area = Rect::new(0, 0, 6, 4);
+        let mut b = Buffer::empty(area);
+        b[(3, 1)].set_bg(Color::Blue);
+        b[(4, 1)].set_fg(Color::Green);
+        let mut frame = FrameData::from_ratatui_buffer(&b, None);
+        let palette = Palette::from_name("terminal-light").unwrap();
+        tint_default_pane_cells(&mut frame, Rect::new(2, 1, 3, 2), &palette);
+        let b = frame.to_ratatui_buffer().unwrap();
+        assert_eq!(
+            (b[(2, 1)].fg, b[(2, 1)].bg),
+            (palette.text, palette.panel_bg)
+        );
+        assert_eq!(b[(3, 1)].bg, Color::Blue);
+        assert_eq!(b[(4, 1)].fg, Color::Green);
+        assert_eq!(b[(1, 1)].bg, Color::Reset);
+        for (name, expected) in [
+            ("terminal-blue", Color::Rgb(1, 36, 86)),
+            ("terminal-light", Color::Rgb(255, 255, 255)),
+            ("terminal-dark", Color::Rgb(12, 12, 12)),
+        ] {
+            let mut frame = FrameData::from_ratatui_buffer(&Buffer::empty(area), None);
+            let palette = Palette::from_name(name).unwrap();
+            tint_default_pane_cells(&mut frame, area, &palette);
+            let buf = frame.to_ratatui_buffer().unwrap();
+            assert_eq!(buf[(2, 1)].bg, expected, "{name}");
+            assert_eq!(buf[(2, 1)].fg, palette.text, "{name}");
+        }
+        let mut frame = FrameData::from_ratatui_buffer(&Buffer::empty(area), None);
+        tint_default_pane_cells(
+            &mut frame,
+            area,
+            &Palette {
+                panel_bg: Color::Reset,
+                ..Palette::terminal_dark()
+            },
+        );
+        assert_eq!(frame.to_ratatui_buffer().unwrap()[(2, 1)].bg, Color::Reset);
     }
 }

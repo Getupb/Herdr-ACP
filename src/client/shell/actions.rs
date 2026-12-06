@@ -783,10 +783,7 @@ impl ClientShellState {
                     self.queue_workspace_main(
                         workspace.workspace_id,
                         root_pane.cwd.clone(),
-                        WorkspaceMain::Fresh {
-                            tab,
-                            pane: root_pane,
-                        },
+                        WorkspaceMain::Fresh(Box::new((tab, root_pane))),
                         &mut outcome,
                     );
                     return (outcome.repaint, outcome.actions);

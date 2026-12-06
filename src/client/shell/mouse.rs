@@ -1586,14 +1586,11 @@ impl ClientShellState {
                 {
                     self.select_settings_choice(index);
                     let immediate = matches!(
-                        self.overlay,
-                        Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-                            section: ClientSettingsSection::Indicators
-                                | ClientSettingsSection::Sound
-                                | ClientSettingsSection::Toast,
-                            ..
-                        }))
-                    );
+                                           self.overlay.as_ref(),
+                    Some(ClientShellOverlay::Settings(settings)) if matches!(settings.section, ClientSettingsSection::Indicators
+                                                   | ClientSettingsSection::Sound
+                                                   | ClientSettingsSection::Toast)
+                                       );
                     if immediate {
                         self.apply_settings_choice(outcome);
                     } else {
@@ -1606,12 +1603,9 @@ impl ClientShellState {
                     || !super::contains(self.hits.settings_popup, point)
                 {
                     let installing = matches!(
-                        self.overlay,
-                        Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-                            installing_integrations: true,
-                            ..
-                        }))
-                    );
+                                           self.overlay.as_ref(),
+                    Some(ClientShellOverlay::Settings(settings)) if settings.installing_integrations
+                                       );
                     if !installing {
                         self.cancel_settings_overlay();
                         outcome.repaint = true;

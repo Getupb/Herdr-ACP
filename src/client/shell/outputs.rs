@@ -486,7 +486,7 @@ impl ClientShellState {
                     .find(|hit| super::contains(hit.area, (mouse.column, mouse.row)))
                 {
                     // Re-check token, focused pane, root and exact turn/entry at use time.
-                    self.outputs.error = !(|| {
+                    self.outputs.error = (|| {
                         let (pane, desc, known) = current_address(self)?;
                         if Some(pane.as_str()) != self.outputs.pane.as_deref() {
                             return None;
@@ -517,7 +517,7 @@ impl ClientShellState {
                             }
                         }
                     })()
-                    .is_some();
+                    .is_none();
                 }
             }
             _ => return true,
@@ -677,8 +677,8 @@ mod tests {
         )
         .unwrap();
         fs::write(desc.with_extension("outputs.json"),serde_json::to_vec(&serde_json::json!({"token":token,"root":dir,"turns":[{"number":1,"paths":["result.txt","../pane.json"],"cloud":[{"name":"Slides","url":"https://files.example.org/slides.pdf?dl=1"},{"name":"unsafe","url":"https://files.example.org@evil.example.com/a.pdf"}]}]})).unwrap()).unwrap();
-        assert!(load_index(&desc, &[root.clone()]).is_none());
-        let valid = load_index(&desc, &[dir.clone()]).unwrap();
+        assert!(load_index(&desc, std::slice::from_ref(&root)).is_none());
+        let valid = load_index(&desc, std::slice::from_ref(&dir)).unwrap();
         assert_eq!(valid.turns[0].paths, &["result.txt"]);
         assert_eq!(valid.turns[0].cloud.len(), 1);
         assert!(safe_output(&valid.root, "result.txt").is_some());
@@ -694,7 +694,7 @@ mod tests {
         fs::remove_file(out).unwrap();
         assert!(safe_output(&valid.root, "result.txt").is_none());
         fs::write(&desc, r#"{"token":"old"}"#).unwrap();
-        assert!(load_index(&desc, &[dir.clone()]).is_none());
+        assert!(load_index(&desc, std::slice::from_ref(&dir)).is_none());
         fs::remove_file(desc.with_extension("outputs.json")).unwrap();
         fs::remove_file(desc).unwrap();
         fs::remove_dir(dir).unwrap();

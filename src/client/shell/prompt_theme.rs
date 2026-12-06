@@ -101,7 +101,7 @@ fn parse_color(text: &str) -> Option<Rgb> {
         .iter()
         .any(|t| text.contains(t));
     let dark = ["深", "暗", "dark"].iter().any(|t| text.contains(t));
-    let base = named_color(text).or_else(|| match (light, dark) {
+    let base = named_color(text).or(match (light, dark) {
         (true, false) => Some([236, 241, 250]),
         (false, true) => Some([36, 41, 51]),
         _ => None,

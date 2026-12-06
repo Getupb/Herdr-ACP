@@ -321,111 +321,6 @@ fn clear_panel(b: &mut Buffer, a: Rect, bg: ratatui::style::Color) {
     }
 }
 
-#[cfg(test)]
-mod chrome_card_tests {
-    use super::*;
-    use ratatui::style::Color;
-
-    #[test]
-    fn card_paints_opaque_padding_and_resets_previous_styles() {
-        let area = Rect::new(4, 2, 18, 8);
-        let mut buffer = Buffer::empty(Rect::new(0, 0, 40, 18));
-        buffer[(3, 5)].set_symbol("中");
-        buffer[(4, 5)].set_symbol("●").skip = true;
-        buffer[(4, 5)].set_style(Style::default().add_modifier(Modifier::DIM | Modifier::REVERSED));
-        assert_eq!(
-            chrome_card(&mut buffer, area, Color::Blue),
-            Some(Rect::new(5, 3, 16, 6))
-        );
-        assert_eq!(buffer[(3, 5)].symbol(), " ");
-        for y in area.y..area.bottom() {
-            for x in area.x..area.right() {
-                let cell = &buffer[(x, y)];
-                assert_eq!(cell.symbol(), " ");
-                assert_eq!(cell.bg, Color::Blue);
-                assert!(cell.modifier.is_empty());
-                assert!(!cell.skip);
-            }
-        }
-    }
-
-    #[test]
-    fn workspace_tab_and_pane_menus_use_opaque_borderless_cards() {
-        let cases = [
-            ClientContextMenuTarget::Workspace {
-                workspace_id: "work".into(),
-                is_git: true,
-                is_linked_worktree: false,
-                has_worktree_children: false,
-                close_group: false,
-                collapsed: false,
-            },
-            ClientContextMenuTarget::Tab {
-                tab_id: "tab".into(),
-                workspace_id: "work".into(),
-            },
-            ClientContextMenuTarget::Pane {
-                pane_id: "pane".into(),
-                workspace_id: "work".into(),
-                source_pane_id: None,
-                has_manual_label: false,
-                right_click_passthrough: false,
-            },
-        ];
-        for target in cases {
-            let menu = ClientContextMenuOverlay {
-                target,
-                x: 9,
-                y: 2,
-                highlighted: 0,
-            };
-            let palette = Palette::terminal_dark();
-            let mut buffer = Buffer::empty(Rect::new(0, 0, 110, 30));
-            let popup = render_context_menu(&mut buffer, &menu, &palette).unwrap();
-            let card = chrome_modal_palette(&palette);
-            assert_eq!(popup.menu_rows.len(), menu.items().len());
-            for x in popup.area.x..popup.area.right() {
-                let cell = &buffer[(x, popup.area.y)];
-                assert_eq!(cell.symbol(), " ");
-                assert_eq!(cell.bg, card.panel_bg);
-            }
-            let selected = popup.menu_rows[0].0;
-            assert_eq!(buffer[(selected.x, selected.y)].bg, palette.accent);
-        }
-    }
-
-    #[test]
-    fn settings_and_shortcut_cards_have_exact_horizontal_symmetry() {
-        for width in [50, 75, 76, 77, 80, 101, 120, 121] {
-            let viewport = Rect::new(0, 0, width, 30);
-            let card = settings_card_area(viewport).unwrap();
-            assert_eq!(card.x, viewport.right() - card.right());
-            assert_eq!(card.height, 22);
-        }
-    }
-
-    #[test]
-    fn card_text_is_readable_in_both_appearances() {
-        use crate::terminal_theme::RgbColor;
-        let rgb = |color| match color {
-            Color::Rgb(r, g, b) => RgbColor { r, g, b },
-            _ => panic!("expected RGB for card text or background"),
-        };
-        for base in [
-            Palette::terminal_dark(),
-            Palette::terminal_light(),
-            Palette::terminal_blue(),
-        ] {
-            let card = chrome_modal_palette(&base);
-            assert_ne!(card.panel_bg, base.panel_bg);
-            assert_eq!(card.accent, base.accent);
-            for text in [card.text, card.overlay1, card.overlay0] {
-                assert!(rgb(text).contrast_ratio(rgb(card.panel_bg)) >= 4.5);
-            }
-        }
-    }
-}
-
 // Both cards use the complete viewport, independently of sidebar widths.
 fn settings_card_area(viewport: Rect) -> Option<Rect> {
     let width = 76.min(viewport.width.saturating_sub(4));
@@ -1737,4 +1632,109 @@ fn render_acp_tab_controls(
         acp_control_rows: hits,
         ..OverlayRender::default()
     })
+}
+
+#[cfg(test)]
+mod chrome_card_tests {
+    use super::*;
+    use ratatui::style::Color;
+
+    #[test]
+    fn card_paints_opaque_padding_and_resets_previous_styles() {
+        let area = Rect::new(4, 2, 18, 8);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 40, 18));
+        buffer[(3, 5)].set_symbol("中");
+        buffer[(4, 5)].set_symbol("●").skip = true;
+        buffer[(4, 5)].set_style(Style::default().add_modifier(Modifier::DIM | Modifier::REVERSED));
+        assert_eq!(
+            chrome_card(&mut buffer, area, Color::Blue),
+            Some(Rect::new(5, 3, 16, 6))
+        );
+        assert_eq!(buffer[(3, 5)].symbol(), " ");
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                let cell = &buffer[(x, y)];
+                assert_eq!(cell.symbol(), " ");
+                assert_eq!(cell.bg, Color::Blue);
+                assert!(cell.modifier.is_empty());
+                assert!(!cell.skip);
+            }
+        }
+    }
+
+    #[test]
+    fn workspace_tab_and_pane_menus_use_opaque_borderless_cards() {
+        let cases = [
+            ClientContextMenuTarget::Workspace {
+                workspace_id: "work".into(),
+                is_git: true,
+                is_linked_worktree: false,
+                has_worktree_children: false,
+                close_group: false,
+                collapsed: false,
+            },
+            ClientContextMenuTarget::Tab {
+                tab_id: "tab".into(),
+                workspace_id: "work".into(),
+            },
+            ClientContextMenuTarget::Pane {
+                pane_id: "pane".into(),
+                workspace_id: "work".into(),
+                source_pane_id: None,
+                has_manual_label: false,
+                right_click_passthrough: false,
+            },
+        ];
+        for target in cases {
+            let menu = ClientContextMenuOverlay {
+                target,
+                x: 9,
+                y: 2,
+                highlighted: 0,
+            };
+            let palette = Palette::terminal_dark();
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 110, 30));
+            let popup = render_context_menu(&mut buffer, &menu, &palette).unwrap();
+            let card = chrome_modal_palette(&palette);
+            assert_eq!(popup.menu_rows.len(), menu.items().len());
+            for x in popup.area.x..popup.area.right() {
+                let cell = &buffer[(x, popup.area.y)];
+                assert_eq!(cell.symbol(), " ");
+                assert_eq!(cell.bg, card.panel_bg);
+            }
+            let selected = popup.menu_rows[0].0;
+            assert_eq!(buffer[(selected.x, selected.y)].bg, palette.accent);
+        }
+    }
+
+    #[test]
+    fn settings_and_shortcut_cards_have_exact_horizontal_symmetry() {
+        for width in [50, 75, 76, 77, 80, 101, 120, 121] {
+            let viewport = Rect::new(0, 0, width, 30);
+            let card = settings_card_area(viewport).unwrap();
+            assert_eq!(card.x, viewport.right() - card.right());
+            assert_eq!(card.height, 22);
+        }
+    }
+
+    #[test]
+    fn card_text_is_readable_in_both_appearances() {
+        use crate::terminal_theme::RgbColor;
+        let rgb = |color| match color {
+            Color::Rgb(r, g, b) => RgbColor { r, g, b },
+            _ => panic!("expected RGB for card text or background"),
+        };
+        for base in [
+            Palette::terminal_dark(),
+            Palette::terminal_light(),
+            Palette::terminal_blue(),
+        ] {
+            let card = chrome_modal_palette(&base);
+            assert_ne!(card.panel_bg, base.panel_bg);
+            assert_eq!(card.accent, base.accent);
+            for text in [card.text, card.overlay1, card.overlay0] {
+                assert!(rgb(text).contrast_ratio(rgb(card.panel_bg)) >= 4.5);
+            }
+        }
+    }
 }

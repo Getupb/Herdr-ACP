@@ -6,45 +6,6 @@ use crate::i18n::tr;
 #[path = "acp_settings_view.rs"]
 mod acp_settings_view;
 
-#[cfg(test)]
-mod localized_theme_tests {
-    use super::*;
-
-    #[test]
-    fn curated_presets_are_named_and_keep_the_requested_order() {
-        let appearance = crate::client::shell::appearance::Appearance::default();
-        let variants = theme_choices(&appearance);
-        let expected = [
-            "终端深色",
-            "终端浅色",
-            "终端蓝色",
-            "草莓印象",
-            "橙子印象",
-            "香蕉印象",
-            "牛油果印象",
-            "蓝莓印象",
-            "葡萄印象",
-        ];
-        assert_eq!(variants.len(), expected.len());
-        assert!(variants.iter().all(|id| Palette::from_name(id).is_some()));
-        crate::i18n::set_language("zh-CN");
-        assert_eq!(
-            variants
-                .iter()
-                .map(|id| theme_label(id, &appearance))
-                .collect::<Vec<_>>(),
-            expected
-        );
-        crate::i18n::set_language("en");
-        assert_eq!(theme_label(variants[2], &appearance), "Terminal Blue");
-        assert_eq!(theme_label(variants[8], &appearance), "Grape Impression");
-        assert_eq!(
-            Palette::from_name(variants[2]).unwrap().panel_bg,
-            ratatui::style::Color::Rgb(1, 36, 86)
-        );
-    }
-}
-
 fn choice_style(selected: bool, palette: &Palette) -> Style {
     if selected {
         Style::default()
@@ -578,5 +539,44 @@ fn render_indicator_previews(
             }
             put_text(buffer, x, row.y, 2, status_icon(status, style), color);
         }
+    }
+}
+
+#[cfg(test)]
+mod localized_theme_tests {
+    use super::*;
+
+    #[test]
+    fn curated_presets_are_named_and_keep_the_requested_order() {
+        let appearance = crate::client::shell::appearance::Appearance::default();
+        let variants = theme_choices(&appearance);
+        let expected = [
+            "终端深色",
+            "终端浅色",
+            "终端蓝色",
+            "草莓印象",
+            "橙子印象",
+            "香蕉印象",
+            "牛油果印象",
+            "蓝莓印象",
+            "葡萄印象",
+        ];
+        assert_eq!(variants.len(), expected.len());
+        assert!(variants.iter().all(|id| Palette::from_name(id).is_some()));
+        crate::i18n::set_language("zh-CN");
+        assert_eq!(
+            variants
+                .iter()
+                .map(|id| theme_label(id, &appearance))
+                .collect::<Vec<_>>(),
+            expected
+        );
+        crate::i18n::set_language("en");
+        assert_eq!(theme_label(variants[2], &appearance), "Terminal Blue");
+        assert_eq!(theme_label(variants[8], &appearance), "Grape Impression");
+        assert_eq!(
+            Palette::from_name(variants[2]).unwrap().panel_bg,
+            ratatui::style::Color::Rgb(1, 36, 86)
+        );
     }
 }

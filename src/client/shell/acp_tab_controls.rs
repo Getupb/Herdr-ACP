@@ -315,16 +315,14 @@ impl ClientShellState {
         {
             return None;
         }
-        let Some(snapshot) = self.snapshot.as_ref() else {
-            return None;
-        };
+        let snapshot = self.snapshot.as_ref()?;
         let (Some(pane), Some(tab)) = (
             snapshot.focused_pane_id.as_ref(),
             snapshot.focused_tab_id.as_ref(),
         ) else {
             return None;
         };
-        let Some(pane_rect) = self
+        let pane_rect = self
             .hits
             .panes
             .iter()
@@ -333,10 +331,7 @@ impl ClientShellState {
                     && !hit.popup
                     && hit.scroll.is_none_or(|s| s.offset_from_bottom == 0)
             })
-            .map(|h| h.inner_rect)
-        else {
-            return None;
-        };
+            .map(|h| h.inner_rect)?;
         let pane_relative = Rect::new(
             pane_rect.x.checked_sub(origin.0)?,
             pane_rect.y.checked_sub(origin.1)?,
@@ -350,13 +345,9 @@ impl ClientShellState {
             rect.width,
             rect.height,
         );
-        let Some(helper) = helper_path() else {
-            return None;
-        };
+        let helper = helper_path()?;
         let socket = crate::api::socket_path().to_string_lossy().into_owned();
-        let Some(path) = descriptor_path(&helper, &socket, pane) else {
-            return None;
-        };
+        let path = descriptor_path(&helper, &socket, pane)?;
         if path
             .symlink_metadata()
             .is_ok_and(|m| m.file_type().is_file() && m.len() <= 512)

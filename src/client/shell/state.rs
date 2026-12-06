@@ -280,10 +280,7 @@ pub(crate) enum ClientShellAction {
 #[derive(Debug)]
 pub(crate) enum WorkspaceMain {
     Existing,
-    Fresh {
-        tab: crate::api::schema::TabInfo,
-        pane: crate::api::schema::PaneInfo,
-    },
+    Fresh(Box<(crate::api::schema::TabInfo, crate::api::schema::PaneInfo)>),
 }
 
 #[derive(Default)]
@@ -735,7 +732,7 @@ pub(super) enum ClientShellOverlay {
     WorktreeRemove(ClientWorktreeRemoveOverlay),
     ContextMenu(ClientContextMenuOverlay),
     GlobalMenu(ClientGlobalMenuOverlay),
-    Settings(ClientSettingsOverlay),
+    Settings(Box<ClientSettingsOverlay>),
     AcpTabPicker(ClientAcpTabPicker),
     AcpTabControls(ClientAcpTabControls),
 }

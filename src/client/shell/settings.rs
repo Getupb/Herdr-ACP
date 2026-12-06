@@ -303,31 +303,33 @@ pub(super) fn select_connection_id(settings: &mut ClientSettingsOverlay, preferr
 
 impl ClientShellState {
     pub(super) fn open_settings_overlay(&mut self) {
-        self.overlay = Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-            section: ClientSettingsSection::Theme,
-            selected: theme_index(&self.config.theme_name, &self.config.appearance),
-            appearance_editor: Default::default(),
-            appearance: self.config.appearance.clone(),
-            original_theme_name: self.config.theme_name.clone(),
-            original_palette: self.config.palette.clone(),
-            theme_preview: None,
-            integrations: Vec::new(),
-            integration_messages: Vec::new(),
-            loading_integrations: false,
-            installing_integrations: false,
-            acp: NativeAcpSettings {
-                language: i18n::language().into(),
-                ..NativeAcpSettings::default()
+        self.overlay = Some(ClientShellOverlay::Settings(Box::new(
+            ClientSettingsOverlay {
+                section: ClientSettingsSection::Theme,
+                selected: theme_index(&self.config.theme_name, &self.config.appearance),
+                appearance_editor: Default::default(),
+                appearance: self.config.appearance.clone(),
+                original_theme_name: self.config.theme_name.clone(),
+                original_palette: self.config.palette.clone(),
+                theme_preview: None,
+                integrations: Vec::new(),
+                integration_messages: Vec::new(),
+                loading_integrations: false,
+                installing_integrations: false,
+                acp: NativeAcpSettings {
+                    language: i18n::language().into(),
+                    ..NativeAcpSettings::default()
+                },
+                acp_message: None,
+                acp_manage: AcpManage {
+                    setup: self.config.startup_onboarding
+                        && self.config.acp_profile
+                        && self.active_endpoint_id.is_local(),
+                    remote_hooks: !self.active_endpoint_id.is_local(),
+                    ..AcpManage::default()
+                },
             },
-            acp_message: None,
-            acp_manage: AcpManage {
-                setup: self.config.startup_onboarding
-                    && self.config.acp_profile
-                    && self.active_endpoint_id.is_local(),
-                remote_hooks: !self.active_endpoint_id.is_local(),
-                ..AcpManage::default()
-            },
-        }));
+        )));
     }
 
     fn selected_index_for_settings_section(&self, section: ClientSettingsSection) -> usize {
@@ -444,12 +446,10 @@ impl ClientShellState {
             }
         }
         if matches!(
-            self.overlay,
-            Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-                section: ClientSettingsSection::Theme,
-                ..
-            }))
-        ) {
+                   self.overlay.as_ref(),
+        Some(ClientShellOverlay::Settings(settings)) if matches!(settings.section, ClientSettingsSection::Theme)
+               )
+        {
             self.preview_selected_theme();
         }
     }
@@ -832,12 +832,10 @@ impl ClientShellState {
         }
         if code == KeyCode::Esc {
             if !matches!(
-                self.overlay,
-                Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-                    installing_integrations: true,
-                    ..
-                }))
-            ) {
+                           self.overlay.as_ref(),
+            Some(ClientShellOverlay::Settings(settings)) if settings.installing_integrations
+                       )
+            {
                 self.cancel_settings_overlay();
                 outcome.repaint = true;
             }
