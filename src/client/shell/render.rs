@@ -10,9 +10,9 @@ mod tabs;
 
 pub(super) use super::agent_sidebar::{ordered_agent_pane_ids, render_agent_panel};
 pub(super) use super::aggregate_navigation::navigator_rows as client_navigator_rows;
-pub(super) use overlays::{render_client_overlay, render_context_menu, render_global_menu};
 #[cfg(test)]
 pub(super) use overlays::chrome_modal_palette;
+pub(super) use overlays::{render_client_overlay, render_context_menu, render_global_menu};
 pub(super) use sidebar::{render_collapsed_sidebar, render_sidebar, workspace_entries};
 pub(super) use tabs::{render_tab_bar, tab_bar_status_width};
 
@@ -33,7 +33,11 @@ pub(in crate::client::shell) fn render_sidebar_background(
 
 // Clear the columns reserved by layout after both sidebar renderers. Row
 // highlights and wide-character continuation flags must not leak across them.
-pub(super) fn paint_pane_gutters(buffer: &mut Buffer, layout: &ClientShellLayout, palette: &Palette) {
+pub(super) fn paint_pane_gutters(
+    buffer: &mut Buffer,
+    layout: &ClientShellLayout,
+    palette: &Palette,
+) {
     if !layout.mobile_header.is_empty() {
         return;
     }
@@ -421,7 +425,9 @@ fn pane_gutters_clean_only_the_reserved_columns() {
         mobile_header: Rect::default(),
     };
     let mut buffer = Buffer::empty(area);
-    let old = Style::default().bg(palette.red).add_modifier(Modifier::REVERSED);
+    let old = Style::default()
+        .bg(palette.red)
+        .add_modifier(Modifier::REVERSED);
     buffer.set_style(area, old);
     buffer[(23, 4)].set_symbol("界").skip = true;
     buffer[(66, 4)].set_symbol("│");

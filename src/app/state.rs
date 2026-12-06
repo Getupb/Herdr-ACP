@@ -140,7 +140,14 @@ impl Palette {
         }
     }
 
-    fn impression(background: Color, sidebar: Color, active: Color, selection: Color, accent: Color, text: Color) -> Self {
+    fn impression(
+        background: Color,
+        sidebar: Color,
+        active: Color,
+        selection: Color,
+        accent: Color,
+        text: Color,
+    ) -> Self {
         Self {
             accent_fg: None,
             accent,
@@ -167,50 +174,92 @@ impl Palette {
 
     pub(crate) fn terminal_light() -> Self {
         Self::impression(
-            Color::Rgb(255, 255, 255), Color::Rgb(244, 245, 247), Color::Rgb(228, 230, 235),
-            Color::Rgb(213, 219, 228), Color::Rgb(36, 82, 155), Color::Rgb(48, 52, 60),
+            Color::Rgb(255, 255, 255),
+            Color::Rgb(244, 245, 247),
+            Color::Rgb(228, 230, 235),
+            Color::Rgb(213, 219, 228),
+            Color::Rgb(36, 82, 155),
+            Color::Rgb(48, 52, 60),
         )
     }
 
     fn strawberry_impression() -> Self {
         use Color::Rgb;
-        Self::impression(Rgb(255, 241, 244), Rgb(254, 228, 236), Rgb(246, 209, 222),
-            Rgb(241, 192, 209), Rgb(151, 36, 77), Rgb(65, 29, 43))
+        Self::impression(
+            Rgb(255, 241, 244),
+            Rgb(254, 228, 236),
+            Rgb(246, 209, 222),
+            Rgb(241, 192, 209),
+            Rgb(151, 36, 77),
+            Rgb(65, 29, 43),
+        )
     }
 
     fn orange_impression() -> Self {
         use Color::Rgb;
-        Self::impression(Rgb(255, 242, 224), Rgb(252, 228, 198), Rgb(245, 212, 174),
-            Rgb(239, 192, 151), Rgb(151, 65, 16), Rgb(62, 39, 26))
+        Self::impression(
+            Rgb(255, 242, 224),
+            Rgb(252, 228, 198),
+            Rgb(245, 212, 174),
+            Rgb(239, 192, 151),
+            Rgb(151, 65, 16),
+            Rgb(62, 39, 26),
+        )
     }
 
     fn banana_impression() -> Self {
         use Color::Rgb;
-        Self::impression(Rgb(255, 249, 218), Rgb(245, 237, 184), Rgb(241, 223, 158),
-            Rgb(233, 209, 129), Rgb(112, 82, 8), Rgb(59, 47, 19))
+        Self::impression(
+            Rgb(255, 249, 218),
+            Rgb(245, 237, 184),
+            Rgb(241, 223, 158),
+            Rgb(233, 209, 129),
+            Rgb(112, 82, 8),
+            Rgb(59, 47, 19),
+        )
     }
 
     fn avocado_impression() -> Self {
         use Color::Rgb;
-        Self::impression(Rgb(247, 248, 224), Rgb(233, 238, 198), Rgb(216, 228, 169),
-            Rgb(201, 219, 145), Rgb(62, 95, 23), Rgb(42, 57, 31))
+        Self::impression(
+            Rgb(247, 248, 224),
+            Rgb(233, 238, 198),
+            Rgb(216, 228, 169),
+            Rgb(201, 219, 145),
+            Rgb(62, 95, 23),
+            Rgb(42, 57, 31),
+        )
     }
 
     fn blueberry_impression() -> Self {
         use Color::Rgb;
-        Self::impression(Rgb(237, 244, 255), Rgb(221, 232, 249), Rgb(203, 221, 244),
-            Rgb(181, 207, 240), Rgb(40, 71, 147), Rgb(34, 48, 85))
+        Self::impression(
+            Rgb(237, 244, 255),
+            Rgb(221, 232, 249),
+            Rgb(203, 221, 244),
+            Rgb(181, 207, 240),
+            Rgb(40, 71, 147),
+            Rgb(34, 48, 85),
+        )
     }
 
     fn grape_impression() -> Self {
         use Color::Rgb;
-        Self::impression(Rgb(246, 239, 253), Rgb(235, 225, 247), Rgb(220, 203, 241),
-            Rgb(207, 181, 234), Rgb(105, 57, 147), Rgb(54, 32, 75))
+        Self::impression(
+            Rgb(246, 239, 253),
+            Rgb(235, 225, 247),
+            Rgb(220, 203, 241),
+            Rgb(207, 181, 234),
+            Rgb(105, 57, 147),
+            Rgb(54, 32, 75),
+        )
     }
 
     pub(crate) fn has_light_background(&self) -> bool {
         match self.panel_bg {
-            Color::Rgb(r,g,b) => u32::from(r)*2126 + u32::from(g)*7152 + u32::from(b)*722 >= 1_650_000,
+            Color::Rgb(r, g, b) => {
+                u32::from(r) * 2126 + u32::from(g) * 7152 + u32::from(b) * 722 >= 1_650_000
+            }
             Color::White => true,
             _ => false,
         }

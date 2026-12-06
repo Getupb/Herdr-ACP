@@ -252,17 +252,24 @@ impl ClientShellState {
                     }
                 }
             }
-            let previous_badge = self.hits.acp_prompt.as_ref().map(|(rect,_)|*rect);
-            self.hits.acp_prompt = self.pane_surface.as_ref().and_then(|surface| {
-                self.acp_prompt_hit(&surface.frame, (area.x, area.y))
-            });
-            let current_badge = self.hits.acp_prompt.as_ref().map(|(rect,_)|*rect);
+            let previous_badge = self.hits.acp_prompt.as_ref().map(|(rect, _)| *rect);
+            self.hits.acp_prompt = self
+                .pane_surface
+                .as_ref()
+                .and_then(|surface| self.acp_prompt_hit(&surface.frame, (area.x, area.y)));
+            let current_badge = self.hits.acp_prompt.as_ref().map(|(rect, _)| *rect);
             // A partial row could write into the middle of the one-write badge.
             // Recompose if the badge appeared/moved or this patch touched it.
-            if previous_badge != current_badge || current_badge.is_some_and(|badge|
-                composed_patch.as_ref().is_some_and(|view| view.rows.iter().any(|row|
-                    row.y == badge.y && row.x <= badge.right() &&
-                    row.x.saturating_add(row.cells.len() as u16) > badge.x)))
+            if previous_badge != current_badge
+                || current_badge.is_some_and(|badge| {
+                    composed_patch.as_ref().is_some_and(|view| {
+                        view.rows.iter().any(|row| {
+                            row.y == badge.y
+                                && row.x <= badge.right()
+                                && row.x.saturating_add(row.cells.len() as u16) > badge.x
+                        })
+                    })
+                })
             {
                 composed_patch = None;
             }

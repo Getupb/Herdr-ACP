@@ -1659,7 +1659,10 @@ mod tests {
             );
             assert_eq!(
                 automatic_selection_style(
-                    &Palette { panel_bg: Color::Reset, ..Palette::terminal_dark() },
+                    &Palette {
+                        panel_bg: Color::Reset,
+                        ..Palette::terminal_dark()
+                    },
                     crate::terminal_theme::TerminalTheme {
                         background: Some(crate::terminal_theme::RgbColor { r, g, b }),
                         ..Default::default()
@@ -1672,7 +1675,11 @@ mod tests {
 
     #[test]
     fn automatic_selection_preserves_symbolic_palette_fallbacks() {
-        let mut palette = Palette { panel_bg: Color::Reset, surface_dim: Color::DarkGray, ..Palette::terminal_dark() };
+        let mut palette = Palette {
+            panel_bg: Color::Reset,
+            surface_dim: Color::DarkGray,
+            ..Palette::terminal_dark()
+        };
         assert_eq!(
             automatic_selection_style(&palette, Default::default()),
             Style::reset().fg(Color::White).bg(Color::DarkGray)

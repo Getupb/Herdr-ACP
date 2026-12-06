@@ -22,7 +22,10 @@ pub(crate) fn render_tab_bar(
         .iter()
         .filter(|tab| Some(tab.workspace_id.as_str()) == snapshot.focused_workspace_id.as_deref())
         .collect::<Vec<_>>();
-    let shared = snapshot.focused_workspace_id.as_deref().and_then(|workspace| legacy_main_tab_id(snapshot, workspace, acp_tabs));
+    let shared = snapshot
+        .focused_workspace_id
+        .as_deref()
+        .and_then(|workspace| legacy_main_tab_id(snapshot, workspace, acp_tabs));
     let desired_widths = tabs
         .iter()
         .map(|tab| {
@@ -393,9 +396,21 @@ mod tests {
         let shared = legacy_main_tab_id(&snapshot, "ws_1", true);
         assert_eq!(shared, Some("tab_1"));
         assert_eq!(tab_label(&snapshot.tabs[0], shared), "main");
-        assert_eq!(tab_label(&snapshot.tabs[0], legacy_main_tab_id(&snapshot, "ws_1", false)), "1");
+        assert_eq!(
+            tab_label(
+                &snapshot.tabs[0],
+                legacy_main_tab_id(&snapshot, "ws_1", false)
+            ),
+            "1"
+        );
         snapshot.tabs[0].custom_label = true;
-        assert_eq!(tab_label(&snapshot.tabs[0], legacy_main_tab_id(&snapshot, "ws_1", true)), "1");
+        assert_eq!(
+            tab_label(
+                &snapshot.tabs[0],
+                legacy_main_tab_id(&snapshot, "ws_1", true)
+            ),
+            "1"
+        );
         snapshot.panes[0].label = Some("Codex CLI".into());
         assert!(legacy_main_tab_id(&snapshot, "ws_1", true).is_none());
     }

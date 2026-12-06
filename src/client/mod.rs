@@ -876,7 +876,8 @@ async fn run_client_loop(
                 {
                     let tx = event_tx.clone();
                     tokio::task::spawn_blocking(move || {
-                        let result = shell_runtime::open_local_acp_tab(*params, label, workspace_main);
+                        let result =
+                            shell_runtime::open_local_acp_tab(*params, label, workspace_main);
                         let _ = tx.blocking_send(ClientLoopEvent::LocalAcpTabOpened {
                             boot_id,
                             focus,
@@ -2438,7 +2439,8 @@ async fn run_client_loop(
                             | shell.tick_outputs(now);
                         #[cfg(windows)]
                         shell.tick_workspace_open(&mut outcome);
-                        let settings_repaint = shell.tick_acp_settings(&mut outcome) | shell.tick_appearance();
+                        let settings_repaint =
+                            shell.tick_acp_settings(&mut outcome) | shell.tick_appearance();
                         outcome.repaint |= settings_repaint;
                         let frame = outcome
                             .repaint

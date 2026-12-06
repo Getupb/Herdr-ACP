@@ -309,7 +309,7 @@ fn every_dialog_and_menu_occludes_its_panel_not_the_whole_screen() {
             highlighted: 0,
         }),
         ClientShellOverlay::GlobalMenu(ClientGlobalMenuOverlay { highlighted: 0 }),
-        ClientShellOverlay::Settings(ClientSettingsOverlay {
+        ClientShellOverlay::Settings(Box::new(ClientSettingsOverlay {
             section: ClientSettingsSection::Theme,
             selected: 0,
             appearance_editor: Default::default(),
@@ -325,7 +325,7 @@ fn every_dialog_and_menu_occludes_its_panel_not_the_whole_screen() {
             acp: NativeAcpSettings::default(),
             acp_message: None,
             acp_manage: AcpManage::default(),
-        }),
+        })),
     ];
     for overlay in overlays {
         let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));

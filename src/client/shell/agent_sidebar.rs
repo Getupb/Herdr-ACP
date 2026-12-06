@@ -40,7 +40,12 @@ fn explicit_view_order(snapshot: &ClientShellSnapshot) -> Option<Vec<String>> {
         snapshot
             .agent_order
             .iter()
-            .filter(|pane_id| snapshot.agents.iter().any(|agent| agent.pane_id == pane_id.as_str()))
+            .filter(|pane_id| {
+                snapshot
+                    .agents
+                    .iter()
+                    .any(|agent| agent.pane_id == pane_id.as_str())
+            })
             .cloned()
             .collect(),
     )
@@ -64,7 +69,10 @@ pub(super) fn legacy_ordered_agent_pane_ids(
             )
         });
     }
-    agents.into_iter().map(|agent| agent.pane_id.clone()).collect()
+    agents
+        .into_iter()
+        .map(|agent| agent.pane_id.clone())
+        .collect()
 }
 
 pub(super) fn render_agent_panel(
@@ -138,8 +146,8 @@ pub(super) fn render_agent_panel_header(
     );
     if let Some(view_label) = agent_view_label {
         let heading_width = super::render::display_width(tr(" activity list ", " 活动列表 "));
-        let label_width = super::render::display_width(view_label)
-            .min(area.width.saturating_sub(heading_width));
+        let label_width =
+            super::render::display_width(view_label).min(area.width.saturating_sub(heading_width));
         put_text(
             buffer,
             area.right().saturating_sub(label_width),
@@ -242,9 +250,12 @@ pub(super) fn agent_rows(
     config: &ClientShellConfig,
     machine: Option<&str>,
 ) -> Vec<AgentRow> {
-    let legacy_main = snapshot.focused_workspace_id.as_deref().and_then(|workspace| {
-        legacy_main_tab_id(snapshot, workspace, super::actions::acp_native_tabs_mode())
-    });
+    let legacy_main = snapshot
+        .focused_workspace_id
+        .as_deref()
+        .and_then(|workspace| {
+            legacy_main_tab_id(snapshot, workspace, super::actions::acp_native_tabs_mode())
+        });
     ordered_agent_pane_ids(snapshot, config.agent_panel_sort)
         .into_iter()
         .filter_map(|pane_id| agent_row(snapshot, &pane_id, config, machine, legacy_main))
@@ -413,8 +424,7 @@ mod locale_tests {
         let area = Rect::new(0, 0, 32, 4);
         let mut hits = ShellHitMap::default();
         let mut buffer = Buffer::empty(area);
-        for (lang, heading) in [("zh-CN", " 活动列表"), ("en", " activity list")]
-        {
+        for (lang, heading) in [("zh-CN", " 活动列表"), ("en", " activity list")] {
             crate::i18n::set_language(lang);
             config.agent_panel_sort = crate::config::AgentPanelSortConfig::Spaces;
             assert!(render_agent_panel_header(

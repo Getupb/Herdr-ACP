@@ -280,10 +280,7 @@ pub(crate) enum ClientShellAction {
 #[derive(Debug)]
 pub(crate) enum WorkspaceMain {
     Existing,
-    Fresh {
-        tab: crate::api::schema::TabInfo,
-        pane: crate::api::schema::PaneInfo,
-    },
+    Fresh(Box<(crate::api::schema::TabInfo, crate::api::schema::PaneInfo)>),
 }
 
 #[derive(Default)]
@@ -735,7 +732,7 @@ pub(super) enum ClientShellOverlay {
     WorktreeRemove(ClientWorktreeRemoveOverlay),
     ContextMenu(ClientContextMenuOverlay),
     GlobalMenu(ClientGlobalMenuOverlay),
-    Settings(ClientSettingsOverlay),
+    Settings(Box<ClientSettingsOverlay>),
     AcpTabPicker(ClientAcpTabPicker),
     AcpTabControls(ClientAcpTabControls),
 }
@@ -1740,11 +1737,15 @@ impl ClientShellState {
             }
         }
         self.snapshot = Some(snapshot);
-        if self.config.acp_profile && self.active_endpoint_id.is_local()
+        if self.config.acp_profile
+            && self.active_endpoint_id.is_local()
             && matches!(self.overlay, Some(ClientShellOverlay::Onboarding))
         {
             self.open_settings_overlay();
-            self.select_settings_section(ClientSettingsSection::AcpLanguage, &mut ClientShellInput::default());
+            self.select_settings_section(
+                ClientSettingsSection::AcpLanguage,
+                &mut ClientShellInput::default(),
+            );
         }
         self.reconcile_pending_workspace_highlight();
         let pending_surface = self.pending_pane_surface.take();
@@ -1787,7 +1788,12 @@ impl ClientShellState {
         }
         let popup = self.hits.settings_popup;
         let cursor = cursor.filter(|cursor| super::contains(popup, (cursor.x, cursor.y)))?;
-        Some(Rect::new(popup.x + 1, cursor.y, popup.width.saturating_sub(2), 1))
+        Some(Rect::new(
+            popup.x + 1,
+            cursor.y,
+            popup.width.saturating_sub(2),
+            1,
+        ))
     }
 
     #[cfg(windows)]
@@ -1797,7 +1803,10 @@ impl ClientShellState {
         {
             return None;
         }
-        self.hits.settings_choices.iter().map(|(row, _)| *row)
+        self.hits
+            .settings_choices
+            .iter()
+            .map(|(row, _)| *row)
             .reduce(|first, next| first.union(next))
     }
 
@@ -1809,7 +1818,10 @@ impl ClientShellState {
         if surface.boot_id != snapshot.boot_id || surface.projection_revision != snapshot.revision {
             return None;
         }
-        Some((snapshot.boot_id.as_str(), snapshot.focused_workspace_id.as_deref()?))
+        Some((
+            snapshot.boot_id.as_str(),
+            snapshot.focused_workspace_id.as_deref()?,
+        ))
     }
 
     pub(crate) fn set_pane_surface(&mut self, surface: PaneSurfaceFrame) {

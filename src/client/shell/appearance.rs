@@ -1,5 +1,5 @@
 use super::appearance_image::{self, Wallpaper};
-use super::prompt_theme::{PROMPT_LIMIT, PromptTheme};
+use super::prompt_theme::{PromptTheme, PROMPT_LIMIT};
 use super::render::{display_width, put_text};
 use super::text_editor::{self, TextEditor};
 use super::*;
@@ -776,11 +776,9 @@ mod tests {
         state.select_settings_choice(3);
         state.appearance_action(Action::RemovePreset, &mut input);
         let saved = Appearance::load(&tmp.join("appearance.json"));
-        assert!(
-            saved
-                .hidden_presets
-                .contains(&"strawberry-impression".to_owned())
-        );
+        assert!(saved
+            .hidden_presets
+            .contains(&"strawberry-impression".to_owned()));
         assert_eq!(saved.themes.len(), 1);
         assert!(!saved.themes[0].published);
         std::fs::remove_file(tmp.join("appearance.json")).unwrap();

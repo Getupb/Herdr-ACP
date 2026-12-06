@@ -956,7 +956,9 @@ impl ClientShellState {
         if self.popup_terminal_id.is_some() {
             return;
         }
-        if self.route_outputs_mouse(mouse, outcome) { return; }
+        if self.route_outputs_mouse(mouse, outcome) {
+            return;
+        }
         if self.config.mouse_capture
             && !self.replaying_url_click
             && self.overlay.is_none()
@@ -1236,7 +1238,8 @@ impl ClientShellState {
                     .max(mouse.row.abs_diff(press.start_row));
                 if delta >= 1 {
                     let source_workspace_id = press.workspace_id.clone();
-                    let draggable = !self.sidebar_collapsed && self.endpoint_workspace_is_draggable(press);
+                    let draggable =
+                        !self.sidebar_collapsed && self.endpoint_workspace_is_draggable(press);
                     if draggable {
                         if let Some(target) = self.workspace_drop_target_at(point) {
                             self.chrome_drag = Some(ClientChromeDrag::Workspace {
@@ -1558,8 +1561,12 @@ impl ClientShellState {
                     .copied()
                 {
                     self.select_settings_section(section, outcome);
-                } else if let Some((_, action)) = self.hits.appearance_actions.iter()
-                    .find(|(r, _)| super::contains(*r, point)).copied()
+                } else if let Some((_, action)) = self
+                    .hits
+                    .appearance_actions
+                    .iter()
+                    .find(|(r, _)| super::contains(*r, point))
+                    .copied()
                 {
                     self.appearance_action(action, outcome);
                 } else if let Some((_, action)) = self
@@ -1579,14 +1586,11 @@ impl ClientShellState {
                 {
                     self.select_settings_choice(index);
                     let immediate = matches!(
-                        self.overlay,
-                        Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-                            section: ClientSettingsSection::Indicators
-                                | ClientSettingsSection::Sound
-                                | ClientSettingsSection::Toast,
-                            ..
-                        }))
-                    );
+                                           self.overlay.as_ref(),
+                    Some(ClientShellOverlay::Settings(settings)) if matches!(settings.section, ClientSettingsSection::Indicators
+                                                   | ClientSettingsSection::Sound
+                                                   | ClientSettingsSection::Toast)
+                                       );
                     if immediate {
                         self.apply_settings_choice(outcome);
                     } else {
@@ -1599,12 +1603,9 @@ impl ClientShellState {
                     || !super::contains(self.hits.settings_popup, point)
                 {
                     let installing = matches!(
-                        self.overlay,
-                        Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-                            installing_integrations: true,
-                            ..
-                        }))
-                    );
+                                           self.overlay.as_ref(),
+                    Some(ClientShellOverlay::Settings(settings)) if settings.installing_integrations
+                                       );
                     if !installing {
                         self.cancel_settings_overlay();
                         outcome.repaint = true;
@@ -1831,7 +1832,14 @@ impl ClientShellState {
             self.hits.workspace_body
         } else {
             let body = self.hits.workspace_body;
-            Rect::new(body.x, self.hits.sidebar_divider.y, body.width, section_divider.y.saturating_sub(self.hits.sidebar_divider.y))
+            Rect::new(
+                body.x,
+                self.hits.sidebar_divider.y,
+                body.width,
+                section_divider
+                    .y
+                    .saturating_sub(self.hits.sidebar_divider.y),
+            )
         };
         let agent_wheel = if section_divider.is_empty() {
             self.hits.agent_body

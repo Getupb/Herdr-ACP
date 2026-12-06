@@ -592,7 +592,8 @@ fn config_check_reports_unknown_theme_names() {
     let stdout = String::from_utf8_lossy(&checked.stdout);
     assert!(stdout.contains("config: issues found"), "{stdout}");
     assert!(
-        stdout.contains("unknown theme name theme.name = \"missing-theme\"; using \"terminal-dark\""),
+        stdout
+            .contains("unknown theme name theme.name = \"missing-theme\"; using \"terminal-dark\""),
         "{stdout}"
     );
     assert!(stdout.contains("valid themes: terminal-dark"), "{stdout}");
