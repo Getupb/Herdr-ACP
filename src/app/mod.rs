@@ -239,11 +239,25 @@ fn theme_runtime_config(
     use_legacy_ui_accent: bool,
 ) -> state::ThemeRuntimeConfig {
     let resolve = |name: Option<&str>, default, fallback| {
-        name.map_or(default, |id| crate::config::canonical_theme_name(id).unwrap_or(fallback))
+        name.map_or(default, |id| {
+            crate::config::canonical_theme_name(id).unwrap_or(fallback)
+        })
     };
-    let manual = resolve(config.theme.name.as_deref(), "terminal-dark", "terminal-dark");
-    let dark = if manual == "terminal-blue" { manual } else { "terminal-dark" };
-    let light = if manual == dark { "terminal-light" } else { manual };
+    let manual = resolve(
+        config.theme.name.as_deref(),
+        "terminal-dark",
+        "terminal-dark",
+    );
+    let dark = if manual == "terminal-blue" {
+        manual
+    } else {
+        "terminal-dark"
+    };
+    let light = if manual == dark {
+        "terminal-light"
+    } else {
+        manual
+    };
     state::ThemeRuntimeConfig {
         manual_name: manual.into(),
         dark_name: resolve(config.theme.dark_name.as_deref(), dark, "terminal-dark").into(),

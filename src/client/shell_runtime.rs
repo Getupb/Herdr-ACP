@@ -23,12 +23,26 @@ pub(super) fn open_local_acp_tab(
     let workspace_id = params.workspace_id.clone();
     if matches!(workspace_main, Some(shell::WorkspaceMain::Existing)) {
         // The name alone is not enough: verify the dedicated shared ACP pane.
-        let tabs = request("ui:main-tabs", Method::TabList(TabListParams { workspace_id: workspace_id.clone() }))?;
-        let panes = request("ui:main-panes", Method::PaneList(PaneListParams { workspace_id: workspace_id.clone() }))?;
-        if let (ResponseResult::TabList { tabs }, ResponseResult::PaneList { panes }) = (tabs, panes) {
+        let tabs = request(
+            "ui:main-tabs",
+            Method::TabList(TabListParams {
+                workspace_id: workspace_id.clone(),
+            }),
+        )?;
+        let panes = request(
+            "ui:main-panes",
+            Method::PaneList(PaneListParams {
+                workspace_id: workspace_id.clone(),
+            }),
+        )?;
+        if let (ResponseResult::TabList { tabs }, ResponseResult::PaneList { panes }) =
+            (tabs, panes)
+        {
             for pane in panes.into_iter().filter(|pane| {
                 pane.label.as_deref() == Some("ACP Team Console")
-                    && tabs.iter().any(|tab| tab.tab_id == pane.tab_id && tab.label == "main")
+                    && tabs
+                        .iter()
+                        .any(|tab| tab.tab_id == pane.tab_id && tab.label == "main")
             }) {
                 if matches!(
                     request("ui:reuse-main", Method::PluginPaneFocus(PluginPaneFocusParams { pane_id: pane.pane_id })),
@@ -56,15 +70,25 @@ pub(super) fn open_local_acp_tab(
         // A specifically picked Agent must not be mistaken for the launcher's shared
         // default console, whose native plugin pane label is ACP Team Console.
         let pane_error = if workspace_main.is_none() {
-            request("ui:rename-acp-pane",
-                Method::PaneRename(PaneRenameParams { pane_id, label: Some(label.clone()) })).err()
+            request(
+                "ui:rename-acp-pane",
+                Method::PaneRename(PaneRenameParams {
+                    pane_id,
+                    label: Some(label.clone()),
+                }),
+            )
+            .err()
         } else {
             None // Preserve the shared-console identity when only the tab is named main.
         };
         let tab_error = request(
             "ui:rename-acp-tab",
-            Method::TabRename(TabRenameParams { tab_id: tab_id.clone(), label }),
-        ).err();
+            Method::TabRename(TabRenameParams {
+                tab_id: tab_id.clone(),
+                label,
+            }),
+        )
+        .err();
         pane_error.or(tab_error).map(|error| {
             format!(
                 "{}: {error}",
@@ -79,10 +103,16 @@ pub(super) fn open_local_acp_tab(
         if let Some(shell::WorkspaceMain::Fresh { tab, pane }) = workspace_main {
             // A stock server creates a shell before it can host a plugin tab.
             // Retire only that background shell, never any pre-existing tab.
-            let old = request("ui:workspace-placeholder-info", Method::PaneGet(PaneTarget {
-                pane_id: pane.pane_id.clone(),
-            }));
-            let tabs = request("ui:workspace-placeholder-tabs", Method::TabList(TabListParams { workspace_id }));
+            let old = request(
+                "ui:workspace-placeholder-info",
+                Method::PaneGet(PaneTarget {
+                    pane_id: pane.pane_id.clone(),
+                }),
+            );
+            let tabs = request(
+                "ui:workspace-placeholder-tabs",
+                Method::TabList(TabListParams { workspace_id }),
+            );
             let safe_pane = matches!(old, Ok(ResponseResult::PaneInfo { pane: ref current })
                 if current.terminal_id == pane.terminal_id && current.tab_id == tab.tab_id
                     && !current.focused && current.label.is_none() && current.agent_status == AgentStatus::Unknown
@@ -92,7 +122,10 @@ pub(super) fn open_local_acp_tab(
                     && rows.iter().any(|item| item.tab_id == tab.tab_id && !item.focused
                         && item.label == tab.label && item.pane_count == 1));
             if safe_pane && safe_tabs {
-                let _ = request("ui:close-new-placeholder", Method::TabClose(TabTarget { tab_id: tab.tab_id }));
+                let _ = request(
+                    "ui:close-new-placeholder",
+                    Method::TabClose(TabTarget { tab_id: tab.tab_id }),
+                );
             }
         }
     }

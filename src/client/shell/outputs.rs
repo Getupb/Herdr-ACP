@@ -9,7 +9,12 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
-pub(super) fn rail_width(available: u16, rows: u16, collapsed: bool, left_width: Option<u16>) -> u16 {
+pub(super) fn rail_width(
+    available: u16,
+    rows: u16,
+    collapsed: bool,
+    left_width: Option<u16>,
+) -> u16 {
     if rows < 4 || available < 50 {
         return 0;
     }

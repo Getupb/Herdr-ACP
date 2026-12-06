@@ -215,7 +215,11 @@ fn mobile_endpoint_state(status: ClientEndpointStatus) -> &'static str {
     }
 }
 
-fn compact_tab_status(snapshot: &ClientShellSnapshot, workspace: &ClientShellWorkspace, acp_tabs: bool) -> String {
+fn compact_tab_status(
+    snapshot: &ClientShellSnapshot,
+    workspace: &ClientShellWorkspace,
+    acp_tabs: bool,
+) -> String {
     let legacy_main = legacy_main_tab_id(snapshot, workspace.workspace_id.as_str(), acp_tabs);
     let tabs = snapshot
         .tabs
@@ -672,8 +676,16 @@ fn mobile_items(
                 .iter()
                 .filter(|candidate| candidate.workspace_id == agent.workspace_id)
                 .count();
-            let legacy_main = legacy_main_tab_id(endpoint.snapshot, agent.workspace_id.as_str(), endpoint.endpoint_id.is_local() && super::actions::acp_native_tabs_mode());
-            if let Some(tab) = tab.filter(|tab| tab.custom_label || workspace_tab_count > 1 || legacy_main == Some(tab.tab_id.as_str())) {
+            let legacy_main = legacy_main_tab_id(
+                endpoint.snapshot,
+                agent.workspace_id.as_str(),
+                endpoint.endpoint_id.is_local() && super::actions::acp_native_tabs_mode(),
+            );
+            if let Some(tab) = tab.filter(|tab| {
+                tab.custom_label
+                    || workspace_tab_count > 1
+                    || legacy_main == Some(tab.tab_id.as_str())
+            }) {
                 detail.push(client_tab_title(tab, legacy_main).to_owned());
             }
             let status_key = status_text(agent.agent_status);
@@ -866,7 +878,12 @@ fn mobile_items(
                         crate::ui::truncate_end(
                             &format!(
                                 "{detail_prefix}{branch} · {}{stale_detail}",
-                                compact_tab_status(endpoint.snapshot, workspace, endpoint.endpoint_id.is_local() && super::actions::acp_native_tabs_mode())
+                                compact_tab_status(
+                                    endpoint.snapshot,
+                                    workspace,
+                                    endpoint.endpoint_id.is_local()
+                                        && super::actions::acp_native_tabs_mode()
+                                )
                             ),
                             usize::from(content_width),
                         ),
@@ -903,7 +920,11 @@ fn mobile_items(
             } else {
                 palette.panel_bg
             };
-            let legacy_main = legacy_main_tab_id(snapshot, workspace_id, active_endpoint_id.is_local() && super::actions::acp_native_tabs_mode());
+            let legacy_main = legacy_main_tab_id(
+                snapshot,
+                workspace_id,
+                active_endpoint_id.is_local() && super::actions::acp_native_tabs_mode(),
+            );
             let shown = client_tab_title(tab, legacy_main);
             let label = if tab.custom_label || legacy_main == Some(tab.tab_id.as_str()) {
                 format!("{} · {shown}", index + 1)

@@ -26,8 +26,12 @@ fn infer_acp_tab_cwd(
     // inferred path when it resolves to that exact directory. An explicit CWD
     // supplied by an operator or an ordinary different project path stays as-is.
     let is_plugin = |path: &str| {
-        let Ok(plugin_dir) = plugin.canonicalize() else { return false; };
-        std::path::Path::new(path).canonicalize().is_ok_and(|dir| dir == plugin_dir)
+        let Ok(plugin_dir) = plugin.canonicalize() else {
+            return false;
+        };
+        std::path::Path::new(path)
+            .canonicalize()
+            .is_ok_and(|dir| dir == plugin_dir)
     };
     if !is_plugin(candidate) {
         return Some(candidate.to_owned());
@@ -35,17 +39,16 @@ fn infer_acp_tab_cwd(
     if !workspace_cwd.trim().is_empty() && !is_plugin(workspace_cwd) {
         return Some(workspace_cwd.to_owned());
     }
-    plugin.parent().and_then(|dir| dir.parent())
+    plugin
+        .parent()
+        .and_then(|dir| dir.parent())
         .map(|root| root.display().to_string())
         .or_else(|| Some(candidate.to_owned()))
 }
 
 impl ClientShellState {
     pub(super) fn routes_tabs_to_acp(&self) -> bool {
-        acp_tab_enabled(
-            self.active_endpoint_id.is_local(),
-            acp_native_tabs_mode(),
-        )
+        acp_tab_enabled(self.active_endpoint_id.is_local(), acp_native_tabs_mode())
     }
 
     pub(super) fn should_prompt_for_new_tab(&self) -> bool {
@@ -79,7 +82,8 @@ impl ClientShellState {
                     && pane.tab_id == workspace.active_tab_id
                     && pane.focused
             });
-            let helper = std::env::var_os("HERDR_ACP_SETTINGS_HELPER").map(std::path::PathBuf::from);
+            let helper =
+                std::env::var_os("HERDR_ACP_SETTINGS_HELPER").map(std::path::PathBuf::from);
             infer_acp_tab_cwd(focused, &workspace.new_workspace_cwd, helper.as_deref())
         });
         let mut env = params.env;
@@ -133,7 +137,9 @@ impl ClientShellState {
         mode: WorkspaceMain,
         outcome: &mut ClientShellInput,
     ) {
-        let Some(snapshot) = self.snapshot.as_deref() else { return; };
+        let Some(snapshot) = self.snapshot.as_deref() else {
+            return;
+        };
         let (params, _, _) = self.open_selected_acp_tab(
             crate::api::schema::TabCreateParams {
                 workspace_id: Some(workspace_id),
@@ -523,8 +529,9 @@ impl ClientShellState {
     ) -> bool {
         if self.routes_tabs_to_acp() {
             match method {
-                crate::api::schema::Method::TabCreate(params) =>
-                    return self.begin_acp_tab_picker(params, outcome),
+                crate::api::schema::Method::TabCreate(params) => {
+                    return self.begin_acp_tab_picker(params, outcome)
+                }
                 crate::api::schema::Method::WorkspaceCreate(mut params) if params.focus => {
                     // Do not focus a temporary stock shell before the main ACP tab is ready.
                     params.focus = false;
@@ -766,10 +773,22 @@ impl ClientShellState {
         match pending.kind {
             PendingEndpointKind::Generic => {}
             PendingEndpointKind::CreateWorkspaceMain => {
-                if let Ok(crate::api::schema::ResponseResult::WorkspaceCreated { workspace, tab, root_pane }) = result {
+                if let Ok(crate::api::schema::ResponseResult::WorkspaceCreated {
+                    workspace,
+                    tab,
+                    root_pane,
+                }) = result
+                {
                     let mut outcome = ClientShellInput::default();
-                    self.queue_workspace_main(workspace.workspace_id, root_pane.cwd.clone(),
-                        WorkspaceMain::Fresh { tab, pane: root_pane }, &mut outcome);
+                    self.queue_workspace_main(
+                        workspace.workspace_id,
+                        root_pane.cwd.clone(),
+                        WorkspaceMain::Fresh {
+                            tab,
+                            pane: root_pane,
+                        },
+                        &mut outcome,
+                    );
                     return (outcome.repaint, outcome.actions);
                 }
             }
@@ -1377,7 +1396,8 @@ mod native_acp_tab_tests {
             cwd: None,
             env: Default::default(),
         };
-        let (open, label, focus) = shell.open_selected_acp_tab(params.clone(), Some("codex-acp".into()));
+        let (open, label, focus) =
+            shell.open_selected_acp_tab(params.clone(), Some("codex-acp".into()));
         assert_eq!(open.workspace_id.as_deref(), Some("ws_1"));
         assert_eq!(open.cwd.as_deref(), Some("/repo/focused"));
         assert_eq!(label.as_deref(), Some("Review"));
@@ -1388,7 +1408,10 @@ mod native_acp_tab_tests {
         assert!(!open.focus);
         assert!(focus);
         let (other, _, _) = shell.open_selected_acp_tab(
-            TabCreateParams { workspace_id: Some("another".into()), ..params },
+            TabCreateParams {
+                workspace_id: Some("another".into()),
+                ..params
+            },
             Some("doubao".into()),
         );
         assert_eq!(other.workspace_id.as_deref(), Some("another"));
@@ -1400,8 +1423,22 @@ mod native_acp_tab_tests {
         let mut shell = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
         shell.set_snapshot(Box::new(super::super::tests::snapshot()));
         let mut out = ClientShellInput::default();
-        shell.queue_workspace_main("another".into(), Some("/selected folder".into()), WorkspaceMain::Existing, &mut out);
-        let [ClientShellAction::OpenLocalAcpTab { params, label, focus, workspace_main, .. }] = out.actions.as_slice() else { panic!("missing main action") };
+        shell.queue_workspace_main(
+            "another".into(),
+            Some("/selected folder".into()),
+            WorkspaceMain::Existing,
+            &mut out,
+        );
+        let [ClientShellAction::OpenLocalAcpTab {
+            params,
+            label,
+            focus,
+            workspace_main,
+            ..
+        }] = out.actions.as_slice()
+        else {
+            panic!("missing main action")
+        };
         assert!(matches!(workspace_main, Some(WorkspaceMain::Existing)));
         assert_eq!(params.workspace_id.as_deref(), Some("another"));
         assert_eq!(params.cwd.as_deref(), Some("/selected folder"));

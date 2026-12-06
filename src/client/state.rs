@@ -592,11 +592,16 @@ impl ClientState {
             frame_data
         };
         #[cfg(windows)]
-        let new_workspace = self.shell.as_ref()
+        let new_workspace = self
+            .shell
+            .as_ref()
             .and_then(shell::ClientShellState::workspace_host_frame_key)
             .filter(|&(boot_id, workspace_id)| {
-                self.windows_host_workspace.as_ref().is_none_or(|(old_boot, old_workspace)|
-                    old_boot != boot_id || old_workspace != workspace_id)
+                self.windows_host_workspace
+                    .as_ref()
+                    .is_none_or(|(old_boot, old_workspace)| {
+                        old_boot != boot_id || old_workspace != workspace_id
+                    })
             })
             .map(|(boot_id, workspace_id)| (boot_id.to_owned(), workspace_id.to_owned()));
         #[cfg(windows)]
@@ -605,19 +610,33 @@ impl ClientState {
             self.blit_encoder = render_ansi::BlitEncoder::new();
         }
         #[cfg(windows)]
-        let next_preview = self.shell.as_ref().and_then(shell::ClientShellState::indicator_preview_rows);
+        let next_preview = self
+            .shell
+            .as_ref()
+            .and_then(shell::ClientShellState::indicator_preview_rows);
         #[cfg(windows)]
-        let next_popup = self.shell.as_ref().and_then(shell::ClientShellState::chrome_popup_rect);
+        let next_popup = self
+            .shell
+            .as_ref()
+            .and_then(shell::ClientShellState::chrome_popup_rect);
         #[cfg(windows)]
-        let next_prompt = self.shell.as_ref()
+        let next_prompt = self
+            .shell
+            .as_ref()
             .and_then(|shell| shell.appearance_prompt_input_row(frame_data.cursor.as_ref()));
         #[cfg(windows)]
         let refresh = [
             next_prompt,
-            self.windows_appearance_prompt.filter(|old| Some(*old) != next_prompt),
-            self.windows_chrome_popup.filter(|old| Some(*old) != next_popup),
-            self.windows_indicator_preview.filter(|old| Some(*old) != next_preview),
-        ].into_iter().flatten().reduce(|a, b| a.union(b));
+            self.windows_appearance_prompt
+                .filter(|old| Some(*old) != next_prompt),
+            self.windows_chrome_popup
+                .filter(|old| Some(*old) != next_popup),
+            self.windows_indicator_preview
+                .filter(|old| Some(*old) != next_preview),
+        ]
+        .into_iter()
+        .flatten()
+        .reduce(|a, b| a.union(b));
 
         #[cfg(windows)]
         let encoded = if let Some(rect) = refresh {
@@ -625,7 +644,10 @@ impl ClientState {
             // that compares unchanged. Repaint only the editor row or retired
             // overlay area, with final cells, without erasing the viewport.
             self.blit_encoder.encode_refreshing_rect(
-                &frame_data, self.repaint_pending, self.draw_host_cursor, rect,
+                &frame_data,
+                self.repaint_pending,
+                self.draw_host_cursor,
+                rect,
             )
         } else if self.draw_host_cursor {
             self.blit_encoder
@@ -927,7 +949,6 @@ mod native_cleanup_tests {
         );
     }
 }
-
 
 #[cfg(all(test, windows))]
 #[test]

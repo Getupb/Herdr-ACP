@@ -1,7 +1,7 @@
-use super::*;
 use super::settings::{is_protected_theme_preset, theme_choices, theme_label};
-use crate::i18n::tr;
+use super::*;
 use crate::client::shell::appearance::{self, Page};
+use crate::i18n::tr;
 
 #[path = "acp_settings_view.rs"]
 mod acp_settings_view;
@@ -15,17 +15,33 @@ mod localized_theme_tests {
         let appearance = crate::client::shell::appearance::Appearance::default();
         let variants = theme_choices(&appearance);
         let expected = [
-            "终端深色", "终端浅色", "终端蓝色", "草莓印象", "橙子印象",
-            "香蕉印象", "牛油果印象", "蓝莓印象", "葡萄印象",
+            "终端深色",
+            "终端浅色",
+            "终端蓝色",
+            "草莓印象",
+            "橙子印象",
+            "香蕉印象",
+            "牛油果印象",
+            "蓝莓印象",
+            "葡萄印象",
         ];
         assert_eq!(variants.len(), expected.len());
         assert!(variants.iter().all(|id| Palette::from_name(id).is_some()));
         crate::i18n::set_language("zh-CN");
-        assert_eq!(variants.iter().map(|id| theme_label(id, &appearance)).collect::<Vec<_>>(), expected);
+        assert_eq!(
+            variants
+                .iter()
+                .map(|id| theme_label(id, &appearance))
+                .collect::<Vec<_>>(),
+            expected
+        );
         crate::i18n::set_language("en");
         assert_eq!(theme_label(variants[2], &appearance), "Terminal Blue");
         assert_eq!(theme_label(variants[8], &appearance), "Grape Impression");
-        assert_eq!(Palette::from_name(variants[2]).unwrap().panel_bg, ratatui::style::Color::Rgb(1, 36, 86));
+        assert_eq!(
+            Palette::from_name(variants[2]).unwrap().panel_bg,
+            ratatui::style::Color::Rgb(1, 36, 86)
+        );
     }
 }
 
@@ -62,20 +78,21 @@ fn draw_choice(
     );
 }
 
-fn footer_shortcut(
-    buffer: &mut Buffer,
-    rect: Rect,
-    label: &str,
-    palette: &Palette,
-) {
+fn footer_shortcut(buffer: &mut Buffer, rect: Rect, label: &str, palette: &Palette) {
     let style = Style::default().fg(palette.text).bg(palette.panel_bg);
     put_text(buffer, rect.x, rect.y, rect.width, label, style);
     let key = label.split_whitespace().next().unwrap_or("");
     let width = display_width(key);
     if width > 0 {
         let prefix = display_width(&label[..label.len() - label.trim_start().len()]);
-        put_text(buffer, rect.x + prefix, rect.y, width, key,
-            style.fg(palette.accent).add_modifier(Modifier::BOLD));
+        put_text(
+            buffer,
+            rect.x + prefix,
+            rect.y,
+            width,
+            key,
+            style.fg(palette.accent).add_modifier(Modifier::BOLD),
+        );
     }
 }
 
@@ -102,7 +119,12 @@ pub(super) fn render_settings_overlay(
     let action_footer = if acp_exclusive {
         Rect::default()
     } else {
-        Rect::new(inner.x, inner.bottom() - 1, inner.width.saturating_sub(close_width + 2), 1)
+        Rect::new(
+            inner.x,
+            inner.bottom() - 1,
+            inner.width.saturating_sub(close_width + 2),
+            1,
+        )
     };
 
     put_text(
@@ -179,36 +201,58 @@ pub(super) fn render_settings_overlay(
     match settings.section {
         ClientSettingsSection::Theme => {
             let rect = Rect::new(content.x, content.y.saturating_sub(1), content.width, 1);
-            appearance::draw_page_tabs(buffer, rect, &settings.appearance_editor, palette, &mut appearance_hits);
-            let content = Rect::new(content.x, content.y+1, content.width, content.height.saturating_sub(1));
-            if settings.appearance_editor.page != Page::Presets || settings.appearance_editor.prompt.is_some() {
-                appearance_cursor = appearance::draw(buffer, content, &settings.appearance_editor, &settings.appearance, palette, &mut appearance_hits);
-            } else {
-            let visible = usize::from(content.height);
-            let scroll = settings.selected.saturating_sub(visible.saturating_sub(1));
-            let themes = theme_choices(&settings.appearance);
-            for (visible_index, (index, name)) in themes.into_iter().enumerate()
-                .skip(scroll)
-                .take(visible)
-                .enumerate()
+            appearance::draw_page_tabs(
+                buffer,
+                rect,
+                &settings.appearance_editor,
+                palette,
+                &mut appearance_hits,
+            );
+            let content = Rect::new(
+                content.x,
+                content.y + 1,
+                content.width,
+                content.height.saturating_sub(1),
+            );
+            if settings.appearance_editor.page != Page::Presets
+                || settings.appearance_editor.prompt.is_some()
             {
-                let rect = Rect::new(
-                    content.x,
-                    content.y + visible_index as u16,
-                    content.width,
-                    1,
-                );
-                draw_choice(
+                appearance_cursor = appearance::draw(
                     buffer,
-                    rect,
-                    &theme_label(name, &settings.appearance),
-                    index == settings.selected,
-                    name == crate::config::canonical_theme_name(&settings.original_theme_name)
-                        .unwrap_or(&settings.original_theme_name),
+                    content,
+                    &settings.appearance_editor,
+                    &settings.appearance,
                     palette,
+                    &mut appearance_hits,
                 );
-                choice_hits.push((rect, index));
-            }
+            } else {
+                let visible = usize::from(content.height);
+                let scroll = settings.selected.saturating_sub(visible.saturating_sub(1));
+                let themes = theme_choices(&settings.appearance);
+                for (visible_index, (index, name)) in themes
+                    .into_iter()
+                    .enumerate()
+                    .skip(scroll)
+                    .take(visible)
+                    .enumerate()
+                {
+                    let rect = Rect::new(
+                        content.x,
+                        content.y + visible_index as u16,
+                        content.width,
+                        1,
+                    );
+                    draw_choice(
+                        buffer,
+                        rect,
+                        &theme_label(name, &settings.appearance),
+                        index == settings.selected,
+                        name == crate::config::canonical_theme_name(&settings.original_theme_name)
+                            .unwrap_or(&settings.original_theme_name),
+                        palette,
+                    );
+                    choice_hits.push((rect, index));
+                }
             }
         }
         ClientSettingsSection::Indicators => {
@@ -220,7 +264,10 @@ pub(super) fn render_settings_overlay(
                     "choose color dots or distinct symbols for each state",
                     "用彩色圆点或不同图标区分智能体状态",
                 ),
-                &[tr("color dots", "彩色圆点"), tr("distinct symbols", "不同符号")],
+                &[
+                    tr("color dots", "彩色圆点"),
+                    tr("distinct symbols", "不同符号"),
+                ],
                 1,
                 settings.selected,
                 palette,
@@ -285,14 +332,20 @@ pub(super) fn render_settings_overlay(
                 content.y,
                 content.width,
                 tr("Language switch", "语言切换"),
-                Style::default().fg(palette.text).bg(palette.panel_bg).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(palette.text)
+                    .bg(palette.panel_bg)
+                    .add_modifier(Modifier::BOLD),
             );
             put_text(
                 buffer,
                 content.x,
                 content.y + 1,
                 content.width,
-                tr("Apply the selected language everywhere", "将所选语言应用到全局"),
+                tr(
+                    "Apply the selected language everywhere",
+                    "将所选语言应用到全局",
+                ),
                 Style::default().fg(palette.overlay1).bg(palette.panel_bg),
             );
             let visible = usize::from(content.height.saturating_sub(3));
@@ -319,7 +372,11 @@ pub(super) fn render_settings_overlay(
                 let y = content.y + 3 + items.len() as u16;
                 if y < content.bottom() {
                     put_text(
-                        buffer, content.x, y, content.width, message,
+                        buffer,
+                        content.x,
+                        y,
+                        content.width,
+                        message,
                         Style::default().fg(palette.overlay1).bg(palette.panel_bg),
                     );
                 }
@@ -394,21 +451,34 @@ pub(super) fn render_settings_overlay(
     );
 
     if presets {
-        let can_delete = theme_choices(&settings.appearance).get(settings.selected)
+        let can_delete = theme_choices(&settings.appearance)
+            .get(settings.selected)
             .is_some_and(|id| !is_protected_theme_preset(id));
         let mut x = inner.x;
         let actions = [
-            (tr(" G Agent assist ", " G 智能体协助 "), appearance::Action::CreatePrompt),
-            (tr(" R Rename ", " R 重命名 "), appearance::Action::RenamePreset),
-            (tr(" Del Delete ", " Del 删除 "), appearance::Action::RemovePreset),
+            (
+                tr(" G Agent assist ", " G 智能体协助 "),
+                appearance::Action::CreatePrompt,
+            ),
+            (
+                tr(" R Rename ", " R 重命名 "),
+                appearance::Action::RenamePreset,
+            ),
+            (
+                tr(" Del Delete ", " Del 删除 "),
+                appearance::Action::RemovePreset,
+            ),
         ];
         for (label, action) in actions {
             if (choice_hits.is_empty() && !matches!(action, appearance::Action::CreatePrompt))
-                || (matches!(action, appearance::Action::RemovePreset) && !can_delete) {
+                || (matches!(action, appearance::Action::RemovePreset) && !can_delete)
+            {
                 continue;
             }
             let width = display_width(label);
-            if x + width > close.x { break; }
+            if x + width > close.x {
+                break;
+            }
             let rect = Rect::new(x, close.y, width, 1);
             footer_shortcut(buffer, rect, label, palette);
             appearance_hits.push((rect, action));
@@ -471,7 +541,6 @@ fn render_choice_section(
     }
 }
 
-
 fn render_indicator_previews(
     buffer: &mut Buffer,
     rows: &[(Rect, usize)],
@@ -493,7 +562,10 @@ fn render_indicator_previews(
             AgentStatus::Done,
             AgentStatus::Idle,
             AgentStatus::Unknown,
-        ].into_iter().enumerate() {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             // These symbols can occupy two console cells in East Asian fonts.
             // Keep room for a wide glyph and don't let it overpaint its neighbor.
             let x = row.x.saturating_add(22 + slot as u16 * 3);

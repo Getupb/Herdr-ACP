@@ -106,8 +106,8 @@ impl BlitEncoder {
             || prev.is_none()
             || prev.is_some_and(|p| p.width != frame.width || p.height != frame.height);
         let clear_before_full_redraw = previous_frame.is_none();
-        let prof_stats =
-            crate::render_prof::enabled().then(|| compute_prof_blit_stats(frame, prev, full, refresh));
+        let prof_stats = crate::render_prof::enabled()
+            .then(|| compute_prof_blit_stats(frame, prev, full, refresh));
         let prof_started = crate::render_prof::timer();
         let mut bytes = Vec::new();
         let mut next_last_visible_cursor = self.last_visible_cursor;
@@ -332,7 +332,8 @@ fn compute_prof_blit_stats(
                     cell,
                     &prev_sanitized_hyperlinks,
                     prev_cell,
-                ) || invalidated > 0 || refresh.is_some_and(|r| r.contains(Position::new(col, row))))
+                ) || invalidated > 0
+                    || refresh.is_some_and(|r| r.contains(Position::new(col, row))))
                 && to_skip == 0;
             if changed {
                 stats.changed_cells += 1;
@@ -1020,7 +1021,12 @@ fn cells_visually_equal(
     // Skip flag is only for ratatui internal use, not visual.
 }
 
-fn write_changed_cells(writer: &mut impl Write, frame: &FrameData, prev: &FrameData, refresh: Option<Rect>) {
+fn write_changed_cells(
+    writer: &mut impl Write,
+    frame: &FrameData,
+    prev: &FrameData,
+    refresh: Option<Rect>,
+) {
     let mut last_sgr = String::new(); // Track last SGR to avoid redundant style changes.
     let mut last_style = None;
     let mut active_hyperlink = None;
@@ -1045,7 +1051,8 @@ fn write_changed_cells(writer: &mut impl Write, frame: &FrameData, prev: &FrameD
                     cell,
                     &prev_sanitized_hyperlinks,
                     prev_cell,
-                ) || invalidated > 0 || refresh.is_some_and(|r| r.contains(Position::new(col, row))))
+                ) || invalidated > 0
+                    || refresh.is_some_and(|r| r.contains(Position::new(col, row))))
                 && to_skip == 0
             {
                 let cursor_position =

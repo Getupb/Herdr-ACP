@@ -24,7 +24,8 @@ pub(crate) struct OverlayRender {
     pub(crate) settings_popup: Rect,
     pub(crate) settings_tabs: Vec<(Rect, ClientSettingsSection)>,
     pub(crate) settings_choices: Vec<(Rect, usize)>,
-    pub(in crate::client::shell) appearance_actions: Vec<(Rect, crate::client::shell::appearance::Action)>,
+    pub(in crate::client::shell) appearance_actions:
+        Vec<(Rect, crate::client::shell::appearance::Action)>,
     pub(crate) acp_tab_rows: Vec<(Rect, usize)>,
     pub(crate) acp_control_rows: Vec<(Rect, usize)>,
     pub(crate) acp_actions: Vec<(Rect, AcpUiAction)>,
@@ -113,7 +114,9 @@ pub(crate) fn render_global_menu(
     let height = (items.len() as u16)
         .saturating_add(2)
         .min(screen.height.max(1));
-    let x = launcher.x.clamp(screen.x, screen.right().saturating_sub(width).max(screen.x));
+    let x = launcher
+        .x
+        .clamp(screen.x, screen.right().saturating_sub(width).max(screen.x));
     let y = launcher.y.saturating_sub(height).max(screen.y);
     let rect = Rect::new(x, y, width, height);
     let modal_palette = chrome_modal_palette(palette);
@@ -225,7 +228,6 @@ pub(crate) fn render_context_menu(
     })
 }
 
-
 /// Chrome menus and settings are opaque cards rather than font-drawn frames.
 pub(in crate::client::shell) fn chrome_modal_palette(base: &Palette) -> Palette {
     use ratatui::style::Color::Rgb;
@@ -255,12 +257,15 @@ fn chrome_card(b: &mut Buffer, a: Rect, bg: ratatui::style::Color) -> Option<Rec
 }
 
 fn panel_inner(a: Rect) -> Option<Rect> {
-    (a.width >= 2 && a.height >= 2).then(|| {
-        Rect::new(a.x + 1, a.y + 1, a.width - 2, a.height - 2)
-    })
+    (a.width >= 2 && a.height >= 2).then(|| Rect::new(a.x + 1, a.y + 1, a.width - 2, a.height - 2))
 }
 
-fn panel(b: &mut Buffer, a: Rect, c: ratatui::style::Color, bg: ratatui::style::Color) -> Option<Rect> {
+fn panel(
+    b: &mut Buffer,
+    a: Rect,
+    c: ratatui::style::Color,
+    bg: ratatui::style::Color,
+) -> Option<Rect> {
     let inner = panel_inner(a)?;
     clear_panel(b, a, bg);
     let border = Style::default().fg(c).bg(bg);
@@ -268,10 +273,22 @@ fn panel(b: &mut Buffer, a: Rect, c: ratatui::style::Color, bg: ratatui::style::
     let bottom = a.bottom() - 1;
     for x in a.x..=right {
         b[(x, a.y)]
-            .set_symbol(if x == a.x { "┌" } else if x == right { "┐" } else { "─" })
+            .set_symbol(if x == a.x {
+                "┌"
+            } else if x == right {
+                "┐"
+            } else {
+                "─"
+            })
             .set_style(border);
         b[(x, bottom)]
-            .set_symbol(if x == a.x { "└" } else if x == right { "┘" } else { "─" })
+            .set_symbol(if x == a.x {
+                "└"
+            } else if x == right {
+                "┘"
+            } else {
+                "─"
+            })
             .set_style(border);
     }
     for y in a.y + 1..bottom {
@@ -286,18 +303,18 @@ fn clear_panel(b: &mut Buffer, a: Rect, bg: ratatui::style::Color) {
     // A covered cell must not inherit a wide-glyph skip flag, reverse video,
     // bold, or dim from the console or sidebar it is painted on top of.
     for y in a.y..a.bottom() {
-        if a.x > b.area.x && b[(a.x-1,y)].symbol().width() > 1 {
-            let outside = &mut b[(a.x-1,y)];
+        if a.x > b.area.x && b[(a.x - 1, y)].symbol().width() > 1 {
+            let outside = &mut b[(a.x - 1, y)];
             outside.set_symbol(" ");
             outside.skip = false;
         }
-        if a.right() < b.area.right() && b[(a.right()-1,y)].symbol().width() > 1 {
-            let outside = &mut b[(a.right(),y)];
+        if a.right() < b.area.right() && b[(a.right() - 1, y)].symbol().width() > 1 {
+            let outside = &mut b[(a.right(), y)];
             outside.set_symbol(" ");
             outside.skip = false;
         }
         for x in a.x..a.right() {
-            let cell=&mut b[(x,y)];
+            let cell = &mut b[(x, y)];
             cell.reset();
             cell.set_style(background);
         }
@@ -316,7 +333,10 @@ mod chrome_card_tests {
         buffer[(3, 5)].set_symbol("中");
         buffer[(4, 5)].set_symbol("●").skip = true;
         buffer[(4, 5)].set_style(Style::default().add_modifier(Modifier::DIM | Modifier::REVERSED));
-        assert_eq!(chrome_card(&mut buffer, area, Color::Blue), Some(Rect::new(5, 3, 16, 6)));
+        assert_eq!(
+            chrome_card(&mut buffer, area, Color::Blue),
+            Some(Rect::new(5, 3, 16, 6))
+        );
         assert_eq!(buffer[(3, 5)].symbol(), " ");
         for y in area.y..area.bottom() {
             for x in area.x..area.right() {
@@ -333,17 +353,32 @@ mod chrome_card_tests {
     fn workspace_tab_and_pane_menus_use_opaque_borderless_cards() {
         let cases = [
             ClientContextMenuTarget::Workspace {
-                workspace_id: "work".into(), is_git: true, is_linked_worktree: false,
-                has_worktree_children: false, close_group: false, collapsed: false,
+                workspace_id: "work".into(),
+                is_git: true,
+                is_linked_worktree: false,
+                has_worktree_children: false,
+                close_group: false,
+                collapsed: false,
             },
-            ClientContextMenuTarget::Tab { tab_id: "tab".into(), workspace_id: "work".into() },
+            ClientContextMenuTarget::Tab {
+                tab_id: "tab".into(),
+                workspace_id: "work".into(),
+            },
             ClientContextMenuTarget::Pane {
-                pane_id: "pane".into(), workspace_id: "work".into(), source_pane_id: None,
-                has_manual_label: false, right_click_passthrough: false,
+                pane_id: "pane".into(),
+                workspace_id: "work".into(),
+                source_pane_id: None,
+                has_manual_label: false,
+                right_click_passthrough: false,
             },
         ];
         for target in cases {
-            let menu = ClientContextMenuOverlay { target, x: 9, y: 2, highlighted: 0 };
+            let menu = ClientContextMenuOverlay {
+                target,
+                x: 9,
+                y: 2,
+                highlighted: 0,
+            };
             let palette = Palette::terminal_dark();
             let mut buffer = Buffer::empty(Rect::new(0, 0, 110, 30));
             let popup = render_context_menu(&mut buffer, &menu, &palette).unwrap();
@@ -376,7 +411,11 @@ mod chrome_card_tests {
             Color::Rgb(r, g, b) => RgbColor { r, g, b },
             _ => panic!("expected RGB for card text or background"),
         };
-        for base in [Palette::terminal_dark(), Palette::terminal_light(), Palette::terminal_blue()] {
+        for base in [
+            Palette::terminal_dark(),
+            Palette::terminal_light(),
+            Palette::terminal_blue(),
+        ] {
             let card = chrome_modal_palette(&base);
             assert_ne!(card.panel_bg, base.panel_bg);
             assert_eq!(card.accent, base.accent);
@@ -443,21 +482,42 @@ fn render_acp_tab_picker(
     let desired = picker.choices.len().saturating_add(5).clamp(7, 20) as u16;
     let outer = popup(buffer.area, 56, desired)?;
     let inner = panel(buffer, outer, palette.accent, palette.panel_bg)?;
-    let title_style = Style::default().fg(palette.text).add_modifier(Modifier::BOLD);
+    let title_style = Style::default()
+        .fg(palette.text)
+        .add_modifier(Modifier::BOLD);
     let hint_style = Style::default().fg(palette.overlay0);
-    put_text(buffer, inner.x + 1, inner.y, inner.width.saturating_sub(2),
-        tr("New tab · Choose an agent", "新建标签页 · 选择智能体"), title_style);
+    put_text(
+        buffer,
+        inner.x + 1,
+        inner.y,
+        inner.width.saturating_sub(2),
+        tr("New tab · Choose an agent", "新建标签页 · 选择智能体"),
+        title_style,
+    );
     let desc = if picker.loading.is_some() {
         tr("Loading local ACP agents…", "正在读取本机 ACP 智能体…")
     } else if let Some(error) = picker.error.as_deref() {
         error
     } else if picker.choices.len() == 1 {
-        tr("No usable ACP agents; configure one in Settings.", "没有可用的 ACP 智能体，请在设置里配置。")
+        tr(
+            "No usable ACP agents; configure one in Settings.",
+            "没有可用的 ACP 智能体，请在设置里配置。",
+        )
     } else {
-        tr("This choice applies only to this tab.", "选择只对这个标签页生效。")
+        tr(
+            "This choice applies only to this tab.",
+            "选择只对这个标签页生效。",
+        )
     };
     if inner.height >= 3 {
-        put_text(buffer, inner.x + 1, inner.y + 1, inner.width.saturating_sub(2), desc, hint_style);
+        put_text(
+            buffer,
+            inner.x + 1,
+            inner.y + 1,
+            inner.width.saturating_sub(2),
+            desc,
+            hint_style,
+        );
     }
     let first_row = inner.y + if inner.height >= 3 { 2 } else { 1 };
     let has_footer = inner.height >= 4;
@@ -470,14 +530,27 @@ fn render_acp_tab_picker(
         let y = first_row + (index - start) as u16;
         let rect = Rect::new(inner.x, y, inner.width, 1);
         let style = if index == selected {
-            Style::default().fg(palette.accent_foreground()).bg(palette.accent)
+            Style::default()
+                .fg(palette.accent_foreground())
+                .bg(palette.accent)
         } else {
             Style::default().fg(palette.text).bg(palette.panel_bg)
         };
         buffer.set_style(rect, style);
-        let badge = if choice.is_main { tr("  [main]", "  [主智能体]") } else { "" };
+        let badge = if choice.is_main {
+            tr("  [main]", "  [主智能体]")
+        } else {
+            ""
+        };
         let label = format!("{}{}", choice.label, badge);
-        put_text(buffer, rect.x + 1, rect.y, rect.width.saturating_sub(2), &label, style);
+        put_text(
+            buffer,
+            rect.x + 1,
+            rect.y,
+            rect.width.saturating_sub(2),
+            &label,
+            style,
+        );
         rows.push((rect, index));
     }
     let mut cancel = Rect::default();
@@ -485,11 +558,25 @@ fn render_acp_tab_picker(
         let footer = end_row;
         let label = tr("Esc cancel", "Esc 取消");
         let cwidth = display_width(label).min(inner.width);
-        let gap = if inner.width.saturating_sub(cwidth) > 3 { 2 } else { 0 };
+        let gap = if inner.width.saturating_sub(cwidth) > 3 {
+            2
+        } else {
+            0
+        };
         cancel = Rect::new(inner.right().saturating_sub(cwidth), footer, cwidth, 1);
         put_text(buffer, cancel.x, cancel.y, cancel.width, label, hint_style);
-        let help = tr("↑↓ Choose  Enter open  S shell", "↑↓ 选择  Enter 打开  S 普通终端");
-        put_text(buffer, inner.x + 1, footer, inner.width.saturating_sub(cwidth + gap + 1), help, hint_style);
+        let help = tr(
+            "↑↓ Choose  Enter open  S shell",
+            "↑↓ 选择  Enter 打开  S 普通终端",
+        );
+        put_text(
+            buffer,
+            inner.x + 1,
+            footer,
+            inner.width.saturating_sub(cwidth + gap + 1),
+            help,
+            hint_style,
+        );
     }
     Some(OverlayRender {
         area: outer,
@@ -819,7 +906,11 @@ fn render_onboarding_overlay(
         content.x,
         content.y.saturating_add(5),
         content.width,
-        if super::actions::acp_native_tabs_mode() { "  1. 选择语言 / Choose language → CLI → ACP" } else { crate::ui::onboarding_next() },
+        if super::actions::acp_native_tabs_mode() {
+            "  1. 选择语言 / Choose language → CLI → ACP"
+        } else {
+            crate::ui::onboarding_next()
+        },
         text,
     );
 
@@ -1556,32 +1647,62 @@ fn render_acp_tab_controls(
     let width = area.width.min(64);
     let height = area.height.min(count.saturating_add(6).clamp(7, 19) as u16);
     let x = controls.anchor.x.min(area.right().saturating_sub(width));
-    let y = controls.anchor.y.saturating_sub(height).max(area.y).min(area.bottom().saturating_sub(height));
+    let y = controls
+        .anchor
+        .y
+        .saturating_sub(height)
+        .max(area.y)
+        .min(area.bottom().saturating_sub(height));
     let outer = Rect::new(x, y, width, height);
     let inner = panel(buffer, outer, palette.accent, palette.panel_bg)?;
     let normal = Style::default().fg(palette.text).bg(palette.panel_bg);
     let dim = Style::default().fg(palette.overlay0).bg(palette.panel_bg);
-    let active = Style::default().fg(palette.accent_foreground()).bg(palette.accent);
-    put_text(buffer, inner.x, inner.y, inner.width,
-        tr(" Effort / model · current tab ", " 推理强度 / 模型 · 当前标签页 "),
-        normal.add_modifier(Modifier::BOLD));
+    let active = Style::default()
+        .fg(palette.accent_foreground())
+        .bg(palette.accent);
+    put_text(
+        buffer,
+        inner.x,
+        inner.y,
+        inner.width,
+        tr(
+            " Effort / model · current tab ",
+            " 推理强度 / 模型 · 当前标签页 ",
+        ),
+        normal.add_modifier(Modifier::BOLD),
+    );
     let summary = controls.summary().unwrap_or_default();
     put_text(buffer, inner.x, inner.y + 1, inner.width, &summary, dim);
     let footer_y = inner.bottom().saturating_sub(1);
     let footer = Rect::new(inner.x, footer_y, inner.width, 1);
-    put_text(buffer, footer.x, footer.y, footer.width,
-        tr(" Close (Esc) ", " \u{5173}\u{95ed} (Esc) "), dim);
+    put_text(
+        buffer,
+        footer.x,
+        footer.y,
+        footer.width,
+        tr(" Close (Esc) ", " \u{5173}\u{95ed} (Esc) "),
+        dim,
+    );
     let message_y = footer_y.saturating_sub(1);
     let message = if controls.loading.is_some() {
-        tr(" Waiting for the agent…", " \u{6b63}\u{5728}\u{7b49}\u{5f85}\u{667a}\u{80fd}\u{4f53}\u{2026}")
+        tr(
+            " Waiting for the agent…",
+            " \u{6b63}\u{5728}\u{7b49}\u{5f85}\u{667a}\u{80fd}\u{4f53}\u{2026}",
+        )
     } else if let Some(message) = controls.feedback.as_deref() {
         message
     } else if count == 0 {
         tr(" The agent does not advertise model or effort options.", " \u{8be5}\u{667a}\u{80fd}\u{4f53}\u{4e0d}\u{63d0}\u{4f9b}\u{6a21}\u{578b}\u{6216}\u{63a8}\u{7406}\u{9009}\u{9879}\u{3002}")
     } else if !controls.has_effort() {
-        tr(" This ACP exposes model settings but no reasoning levels.", " 此 ACP 未提供推理强度选项。")
+        tr(
+            " This ACP exposes model settings but no reasoning levels.",
+            " 此 ACP 未提供推理强度选项。",
+        )
     } else {
-        tr(" Select to apply immediately.", " \u{9009}\u{4e2d}\u{540e}\u{7acb}\u{5373}\u{5e94}\u{7528}\u{3002}")
+        tr(
+            " Select to apply immediately.",
+            " \u{9009}\u{4e2d}\u{540e}\u{7acb}\u{5373}\u{5e94}\u{7528}\u{3002}",
+        )
     };
     // A very short terminal can only show the title, summary and footer.
     if message_y > inner.y + 1 {
@@ -1591,13 +1712,29 @@ fn render_acp_tab_controls(
     let visible = usize::from(message_y.saturating_sub(row_top));
     let skip = (controls.selected + 1).saturating_sub(visible);
     let mut hits = Vec::new();
-    for (i, (label,current)) in controls.rows().enumerate().skip(skip).take(visible) {
+    for (i, (label, current)) in controls.rows().enumerate().skip(skip).take(visible) {
         let row = Rect::new(inner.x, row_top + (i - skip) as u16, inner.width, 1);
-        let style = if i == controls.selected { active } else { normal };
+        let style = if i == controls.selected {
+            active
+        } else {
+            normal
+        };
         buffer.set_style(row, style);
         let marker = if current { "\u{2713}" } else { " " };
-        put_text(buffer, row.x, row.y, row.width, &format!(" {marker} {label}"), style);
+        put_text(
+            buffer,
+            row.x,
+            row.y,
+            row.width,
+            &format!(" {marker} {label}"),
+            style,
+        );
         hits.push((row, i));
     }
-    Some(OverlayRender { area: outer, cancel: footer, acp_control_rows: hits, ..OverlayRender::default() })
+    Some(OverlayRender {
+        area: outer,
+        cancel: footer,
+        acp_control_rows: hits,
+        ..OverlayRender::default()
+    })
 }
