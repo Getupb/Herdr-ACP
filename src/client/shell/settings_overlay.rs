@@ -454,9 +454,7 @@ pub(super) fn render_settings_overlay(
                 " Tab Field | Enter Save | Esc Cancel",
                 " Tab 切换字段 | Enter 保存 | Esc 取消",
             )
-        } else if acp_manager {
-            ""
-        } else if prompt {
+        } else if acp_manager || prompt {
             ""
         } else if theme {
             tr(

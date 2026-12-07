@@ -100,18 +100,6 @@ pub(crate) fn continue_button_rect(area: Rect) -> Rect {
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn button_hitbox_matches_chinese_terminal_cells() {
-        assert_eq!(action_button_width(Some("esc"), "关闭"), 10);
-        assert_eq!(action_button_width(None, "继续"), 6);
-        assert_eq!(action_button_width(Some("esc"), "close"), 11);
-    }
-}
-
 /// Shared palette for opaque client chrome, independent of terminal content.
 pub(crate) fn chrome_modal_palette(base: &Palette) -> Palette {
     use ratatui::style::Color::Rgb;
@@ -164,5 +152,17 @@ fn clear_panel(b: &mut Buffer, a: Rect, bg: ratatui::style::Color) {
             cell.reset();
             cell.set_style(background);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn button_hitbox_matches_chinese_terminal_cells() {
+        assert_eq!(action_button_width(Some("esc"), "关闭"), 10);
+        assert_eq!(action_button_width(None, "继续"), 6);
+        assert_eq!(action_button_width(Some("esc"), "close"), 11);
     }
 }

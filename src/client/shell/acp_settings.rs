@@ -578,18 +578,15 @@ impl ClientShellState {
                 if reply.error.is_none()
                     && reply.login_provider.as_deref() == login_provider.as_deref()
                 {
-                    if let Some((row, updated)) = settings
-                        .acp
-                        .providers
-                        .iter_mut()
-                        .find(|row| Some(row.id.as_str()) == login_provider.as_deref())
-                        .and_then(|row| {
-                            reply
-                                .providers
-                                .iter()
-                                .find(|updated| updated.id == row.id)
-                                .map(|updated| (row, updated))
-                        })
+                    if let Some((row, updated)) =
+                        settings
+                            .acp
+                            .providers
+                            .iter_mut()
+                            .find(|row| Some(row.id.as_str()) == login_provider.as_deref())
+                            .zip(reply.providers.iter().find(|updated| {
+                                Some(updated.id.as_str()) == login_provider.as_deref()
+                            }))
                     {
                         success = updated.login_state == "logged-in";
                         row.model_check.clone_from(&updated.model_check);

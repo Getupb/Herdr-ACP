@@ -167,6 +167,7 @@ fn toast_index(delivery: crate::config::ToastDelivery) -> usize {
     }
 }
 
+#[cfg(test)]
 pub(super) fn integration_needs_install(info: &crate::api::schema::IntegrationInfo) -> bool {
     info.state == crate::api::schema::IntegrationState::Outdated
         || info.available && info.state == crate::api::schema::IntegrationState::NotInstalled
@@ -174,6 +175,7 @@ pub(super) fn integration_needs_install(info: &crate::api::schema::IntegrationIn
 
 pub(super) struct ConnectionRow<'a> {
     pub(super) provider: std::borrow::Cow<'a, NativeAcpProvider>,
+    #[cfg(test)]
     pub(super) integration: Option<&'a crate::api::schema::IntegrationInfo>,
 }
 
@@ -276,6 +278,7 @@ pub(super) fn connection_rows(settings: &ClientSettingsOverlay) -> Vec<Connectio
             .filter(|provider| provider.cli_state == "installed")
             .map(|provider| ConnectionRow {
                 provider: Cow::Borrowed(provider),
+                #[cfg(test)]
                 integration: None,
             })
             .collect();
@@ -321,6 +324,7 @@ pub(super) fn connection_rows(settings: &ClientSettingsOverlay) -> Vec<Connectio
             };
             ConnectionRow {
                 provider,
+                #[cfg(test)]
                 integration,
             }
         })
@@ -349,6 +353,7 @@ pub(super) fn connection_rows(settings: &ClientSettingsOverlay) -> Vec<Connectio
                     .into(),
                     ..NativeAcpProvider::default()
                 }),
+                #[cfg(test)]
                 integration: Some(integration),
             });
         }
@@ -899,6 +904,7 @@ impl ClientShellState {
                 }
                 (true, Vec::new())
             }
+            #[cfg(test)]
             PendingEndpointKind::IntegrationInstall => {
                 let cancelled = result
                     .as_ref()

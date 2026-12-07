@@ -450,9 +450,8 @@ impl Settings {
             return;
         }
         if self.edit.is_some() {
-            match action {
-                Action::Save => self.save_edit(),
-                _ => {}
+            if action == Action::Save {
+                self.save_edit();
             }
             return;
         }

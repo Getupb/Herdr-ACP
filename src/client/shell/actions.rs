@@ -1117,8 +1117,11 @@ impl ClientShellState {
                 };
                 return (repaint, Vec::new());
             }
-            kind @ (PendingEndpointKind::IntegrationList
-            | PendingEndpointKind::IntegrationInstall) => {
+            #[cfg(test)]
+            kind @ PendingEndpointKind::IntegrationInstall => {
+                return self.handle_settings_endpoint_result(kind, result);
+            }
+            kind @ PendingEndpointKind::IntegrationList => {
                 return self.handle_settings_endpoint_result(kind, result);
             }
             kind => {

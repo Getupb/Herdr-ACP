@@ -536,6 +536,8 @@ impl ClientShellState {
                 ));
                 true
             }
+            #[cfg(test)]
+            (PendingEndpointKind::IntegrationInstall, Err(_)) => true,
             (
                 PendingEndpointKind::Generic
                 | PendingEndpointKind::CreateWorkspaceMain
@@ -544,7 +546,6 @@ impl ClientShellState {
                 | PendingEndpointKind::PopupCommand
                 | PendingEndpointKind::ReloadConfig
                 | PendingEndpointKind::IntegrationList
-                | PendingEndpointKind::IntegrationInstall
                 | PendingEndpointKind::SelectionCopy
                 | PendingEndpointKind::PaneScroll { .. }
                 | PendingEndpointKind::WordSelection { .. }

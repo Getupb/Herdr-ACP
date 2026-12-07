@@ -816,6 +816,7 @@ pub(super) enum PendingEndpointKind {
     PopupCommand,
     ReloadConfig,
     IntegrationList,
+    #[cfg(test)]
     IntegrationInstall,
     PrepareWorktreeCreate {
         workspace_id: String,
@@ -1134,6 +1135,7 @@ pub(crate) struct ClientShellState {
     pub(super) popup_pending_deadline: Option<std::time::Instant>,
     pub(super) next_request_id: u64,
     pub(super) pending_requests: HashMap<String, PendingEndpointRequest>,
+    #[cfg(test)]
     pub(super) pending_integration_installs: usize,
     pub(super) pending_notifications: Vec<ClientPendingNotification>,
     pub(super) visible_notification: Option<ClientVisibleNotification>,
@@ -1317,6 +1319,7 @@ impl ClientShellState {
             popup_pending_deadline: None,
             next_request_id: 1,
             pending_requests: HashMap::new(),
+            #[cfg(test)]
             pending_integration_installs: 0,
             pending_notifications: Vec::new(),
             visible_notification: None,
@@ -1471,7 +1474,10 @@ impl ClientShellState {
         self.pane_scroll_targets.clear();
         self.popup_pending = false;
         self.popup_pending_deadline = None;
-        self.pending_integration_installs = 0;
+        #[cfg(test)]
+        {
+            self.pending_integration_installs = 0;
+        }
         self.endpoint_notice_seen.clear();
         self.visible_endpoint_notice = None;
         self.endpoint_error = None;
