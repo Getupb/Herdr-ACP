@@ -116,6 +116,7 @@ export class OutputTurns{
    this.turns.unshift({number:this.number,paths:[...found],...(cloud.length?{cloud}: {})});
    this.turns.length=Math.min(this.turns.length,50);
    await this.publish();
+   return this.turns[0];
  }
  async publish(){
    const json=()=>JSON.stringify({token:this.token,root:this.root,turns:this.turns});

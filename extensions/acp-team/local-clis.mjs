@@ -2,7 +2,7 @@
 import {homedir,tmpdir} from 'node:os';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {readFile,readdir,realpath,stat} from 'node:fs/promises';
+import {open,readFile,readdir,realpath,stat} from 'node:fs/promises';
 import {basename,dirname,extname,isAbsolute,join,relative,resolve,delimiter} from 'node:path';
 
 const win=process.platform==='win32';
@@ -21,16 +21,16 @@ export const localProviders=[
  {id:'claude-acp',name:'Claude Code',bins:['claude'],args:null,doc:'https://github.com/agentclientprotocol/claude-agent-acp',download:'https://code.claude.com/docs/en/setup',adapterDownload:'https://github.com/agentclientprotocol/claude-agent-acp/releases',adapterNpm:'@agentclientprotocol/claude-agent-acp'},
  {id:'opencode',name:'OpenCode',bins:['opencode'],args:['acp'],doc:'https://opencode.ai/docs/cli/#acp',download:'https://opencode.ai/docs/'},
  {id:'gemini',name:'Gemini CLI',bins:['gemini'],args:['--experimental-acp'],doc:'https://github.com/google-gemini/gemini-cli/blob/main/docs/ide-integration/index.md',download:'https://github.com/google-gemini/gemini-cli/blob/main/docs/get-started/installation.mdx',npm:'@google/gemini-cli'},
- {id:"pi",name:"Pi",bins:["pi"],args:null,doc:"https://docs.pi.dev/latest/quickstart",download:"https://docs.pi.dev/latest/quickstart"},
- {id:"omp",name:"OMP",bins:["omp"],local:["omp","omp.exe"],args:null,doc:"https://github.com/can1357/oh-my-pi#installation",download:"https://github.com/can1357/oh-my-pi#installation"},
- {id:'deepseek',name:'DeepSeek Harness',bins:['dsh'],args:null,doc:'https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/README.md',download:'https://www.npmjs.com/package/@deepseek-ai/dsh',npm:'@deepseek-ai/dsh'},
- {id:"devin",name:"Devin",bins:["devin"],args:null,doc:"https://docs.devin.ai/work-with-devin/devin-cli",download:"https://docs.devin.ai/work-with-devin/devin-cli"},
- {id:"droid",name:"Droid",bins:["droid"],args:null,doc:"https://docs.factory.com/droid-cli/quickstart",download:"https://docs.factory.com/droid-cli/quickstart"},
- {id:"kilo",name:"Kilo",bins:["kilo","kilo-code"],args:null,doc:"https://kilo.ai/install",download:"https://kilo.ai/install",npm:"@kilocode/cli"},
- {id:"hermes",name:"Hermes",bins:["hermes"],args:null,doc:"https://hermes-agent.nousresearch.com/docs/getting-started/installation",download:"https://hermes-agent.nousresearch.com/docs/getting-started/installation",localPaths:[["hermes","hermes.exe"],["hermes","bin","hermes.exe"],["hermes","Scripts","hermes.exe"]]},
- {id:"qwen",name:"Qwen",bins:["qwen"],args:null,doc:"https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/",download:"https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/",npm:"@qwen-code/qwen-code"},
- {id:"mastracode",name:"Mastracode",bins:["mastracode"],args:null,doc:"https://code.mastra.ai/",download:"https://code.mastra.ai/",npm:"mastracode"},
- {id:"grok",name:"Grok Build",bins:["grok"],args:null,doc:"https://docs.grok.com/build/overview",download:"https://grok.com/product/download"}
+ {id:"pi",name:"Pi",bins:["pi"],args:null,doc:"https://github.com/agentclientprotocol/registry/blob/main/pi-acp/agent.json",download:"https://docs.pi.dev/latest/quickstart",adapterDownload:"https://github.com/agentclientprotocol/registry/blob/main/pi-acp/agent.json",adapterNpm:"pi-acp@0.0.35",adapterCommunity:true},
+ {id:"omp",name:"OMP",bins:["omp"],local:["omp","omp.exe"],args:["acp"],doc:"https://github.com/can1357/oh-my-pi/blob/main/docs/cli-reference.md",download:"https://github.com/can1357/oh-my-pi#installation"},
+ {id:'deepseek',name:'DeepSeek Harness',bins:['dsh'],args:['--profile','acp'],doc:'https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md',download:'https://www.npmjs.com/package/@deepseek-ai/dsh',npm:'@deepseek-ai/dsh'},
+ {id:"devin",name:"Devin",bins:["devin"],args:["acp"],doc:"https://docs.devin.ai/cli/acp/zed",download:"https://docs.devin.ai/work-with-devin/devin-cli"},
+ {id:"droid",name:"Droid",bins:["droid"],args:["exec","--output-format","acp-daemon"],doc:"https://github.com/agentclientprotocol/registry/blob/main/factory-droid/agent.json",download:"https://docs.factory.com/droid-cli/quickstart"},
+ {id:"kilo",name:"Kilo",bins:["kilo","kilocode","kilo-code"],args:["acp"],doc:"https://kilo.ai/docs/code-with-ai/platforms/cli-reference",download:"https://kilo.ai/install",npm:"@kilocode/cli"},
+ {id:"hermes",name:"Hermes",bins:["hermes","hermes-agent"],args:["acp"],doc:"https://hermes-agent.nousresearch.com/docs/user-guide/features/acp",download:"https://hermes-agent.nousresearch.com/docs/getting-started/installation",localPaths:[["hermes","hermes.exe"],["hermes","bin","hermes.exe"],["hermes","Scripts","hermes.exe"]]},
+ {id:"qwen",name:"Qwen",bins:["qwen"],args:["--acp"],doc:"https://qwenlm.github.io/qwen-code-docs/en/developers/architecture/",download:"https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/",npm:"@qwen-code/qwen-code"},
+ {id:"mastracode",name:"Mastracode",bins:["mastracode"],args:["--acp"],doc:"https://mastra.ai/reference/code-sdk/acp-server",download:"https://code.mastra.ai/",npm:"mastracode"},
+ {id:"grok",name:"Grok Build",bins:["grok"],args:["--no-auto-update","agent","stdio"],doc:"https://docs.grok.com/build/cli/reference",download:"https://grok.com/product/download"}
 ];
 export const cliSearchDirs=()=>[...new Set([
  ...(process.env.PATH??'').split(delimiter).map(s=>s.replace(/^"|"$/g,'')),
@@ -40,6 +40,39 @@ export const cliSearchDirs=()=>[...new Set([
 ].filter(isAbsolute))];
 const file=async p=>{try{const actual=await realpath(p);if((await stat(actual)).isFile())return actual;}catch{}return null;};
 const below=(root,child)=>{const r=relative(root,child);return r!==''&&!isAbsolute(r)&&r.split(/[\\/]/)[0]!=='..';};
+
+async function windowsImage(path){
+ try{
+   const f=await open(path,'r');
+   try{
+     const header=Buffer.alloc(64);
+     if((await f.read(header,0,64,0)).bytesRead!==64||header.toString('ascii',0,2)!=='MZ')return false;
+     const pe=Buffer.alloc(4), offset=header.readUInt32LE(60);
+     return (await f.read(pe,0,4,offset)).bytesRead===4&&pe.readUInt32LE(0)===0x00004550;
+   }finally{await f.close();}
+ }catch{return false;}
+}
+async function vendorWindowsBin(target,base,root,meta,bin){
+ if(await windowsImage(target))return target;
+ // Claude's verified platform package can already be installed even when
+ // npm left the small diagnostic placeholder instead of copying its EXE.
+ if(meta.name!=='@anthropic-ai/claude-code'||bin!=='claude')return null;
+ const arch=process.arch;
+ if(!['x64','arm64'].includes(arch))return null;
+ const name='@anthropic-ai/claude-code-win32-'+arch;
+ if(meta.optionalDependencies?.[name]!==meta.version)return null;
+ for(const search of [join(root,'node_modules'),base]){
+   try{
+     const location=await realpath(join(search,name));
+     if(!below(base,location))continue;
+     const installed=JSON.parse(await readFile(join(location,'package.json'),'utf8'));
+     if(installed.name!==name||installed.version!==meta.version)continue;
+     const executable=await file(join(location,'claude.exe'));
+     if(executable&&below(location,executable)&&await windowsImage(executable))return executable;
+   }catch{}
+ }
+ return null;
+}
 
 // Resolve standard npm Windows shims to a declared JS bin. Never run the batch text.
 async function npmEntry(cmd){
@@ -58,6 +91,12 @@ async function npmEntry(cmd){
  const target=await file(resolve(root,rel));
  const mapped=await file(resolve(root,match[2]));
  if(!target||mapped!==target||!below(root,target))return null;
+ // Modern npm packages may declare a native bin (e.g. Claude Code).
+ // Apply the same manifest/containment checks, but do not pass an EXE to Node.
+ if(/\.exe$/i.test(target)){
+   const command=await vendorWindowsBin(target,base,root,meta,bin);
+   return command?{command,prefix:[],path:cmd}:null;
+ }
  return {command:await file(join(dir,'node.exe'))??process.execPath,prefix:[target],path:cmd};
 }
 async function resolveFile(path){
@@ -158,30 +197,17 @@ export async function cliLoginState(provider,cli){
  return parseCliLoginState(provider.id,result);
 }
 
-// Explicit vendor entry points. A guided plan starts the stock CLI with no
-// prompt text; an operator types the documented slash command in its own UI.
-const loginPlans=new Map([
- ['agy',{args:['acp','--login']}],
- ['trae',{args:['login']}],
- ['qoder-cn',{args:['login']}],
- ['qoder',{args:['login']}],
- ['codebuddy',{guide:'/login'}],
- ['doubao',{args:['login']}],
- ['copilot',{args:['login']}],
- ['kimi',{guide:'/login'}],
- ['goose',{args:['configure'],note:'goose'}],
- ['codex-acp',{args:['login']}],
- ['claude-acp',{args:['auth','login']}],
- ['opencode',{args:['auth','login'],note:'opencode'}],
- ['gemini',{guide:'/auth'}]
-]);
+// Sign-in opens the normal vendor CLI without account or ACP arguments.
+// Sign-out still uses a verified command or manual vendor instructions.
 const isTraeCli=cli=>/^trae(?:x|cli|-cli)(?:\.(?:com|cmd|exe))?$/i.test(basename(cli.path));
 const logoutPlans=new Map([
- ['codex-acp',{args:['logout']}], ['trae',{args:['logout']}], ['doubao',{args:['logout']}],
- ['claude-acp',{args:['auth','logout']}], ['opencode',{args:['auth','logout']}]
+ ['agy',{guide:'/logout'}], ['codex-acp',{args:['logout']}], ['trae',{args:['logout']}], ['doubao',{args:['logout']}],
+ ['claude-acp',{args:['auth','logout']}], ['opencode',{args:['auth','logout']}],
+ ['qoder-cn',{guide:'/logout'}], ['qoder',{guide:'/logout'}], ['codebuddy',{guide:'/logout'}]
 ]);
 export function offeredLoginPlan(provider,cli,action='login'){
  if(!provider||!cli||(provider.id==='trae'&&!isTraeCli(cli)))return null;
- const spec=(action==='logout'?logoutPlans:loginPlans).get(provider.id)??{note:'account-menu'};
+ if(action!=='logout')return {command:cli.command,args:[...cli.prefix],mode:'direct'};
+ const spec=logoutPlans.get(provider.id)??{note:'account-menu'};
  return {command:cli.command,args:[...cli.prefix,...(spec.args??[])],mode:spec.guide||spec.note==='account-menu'?'guided':'interactive',guide:spec.guide,note:spec.note};
 }

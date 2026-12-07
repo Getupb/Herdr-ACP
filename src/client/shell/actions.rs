@@ -9,6 +9,42 @@ pub(super) fn acp_native_tabs_mode() -> bool {
     *ENABLED.get_or_init(|| std::env::var("HERDR_ACP_NATIVE_TABS").as_deref() == Ok("1"))
 }
 
+#[cfg(test)]
+#[test]
+fn blank_or_invalid_global_workspace_agent_keeps_an_ordinary_shell() {
+    for prefs in [
+        r#"{}"#,
+        r#"{"adapter":null}"#,
+        r#"{"adapter":""}"#,
+        r#"{"adapter":"not a shell"}"#,
+    ] {
+        assert_eq!(workspace_agent_id(prefs), None);
+    }
+    assert_eq!(
+        workspace_agent_id(r#"{"adapter":"doubao"}"#).as_deref(),
+        Some("doubao")
+    );
+}
+
+fn workspace_agent_id(prefs: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Preference {
+        adapter: Option<String>,
+    }
+    let id = serde_json::from_str::<Preference>(prefs).ok()?.adapter?;
+    let mut bytes = id.bytes();
+    if id.len() <= 40
+        && bytes
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphanumeric())
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        Some(id)
+    } else {
+        None
+    }
+}
+
 fn infer_acp_tab_cwd(
     focused: Option<&crate::protocol::ClientShellPane>,
     workspace_cwd: &str,
@@ -49,6 +85,25 @@ fn infer_acp_tab_cwd(
 impl ClientShellState {
     pub(super) fn routes_tabs_to_acp(&self) -> bool {
         acp_tab_enabled(self.active_endpoint_id.is_local(), acp_native_tabs_mode())
+    }
+
+    pub(super) fn routes_workspaces_to_acp(&self) -> bool {
+        if !self.routes_tabs_to_acp() {
+            return false;
+        }
+        let path = std::env::var_os("HERDR_ACP_TERMINAL_SETTINGS")
+            .or_else(|| std::env::var_os("HERDR_UI_LOCALE_FILE"));
+        path.and_then(|path| {
+            use std::io::Read;
+            let mut file = std::fs::File::open(path).ok()?.take(1_100_001);
+            let mut prefs = String::new();
+            file.read_to_string(&mut prefs).ok()?;
+            if prefs.len() > 1_100_000 {
+                return None;
+            }
+            workspace_agent_id(&prefs)
+        })
+        .is_some()
     }
 
     pub(super) fn should_prompt_for_new_tab(&self) -> bool {
@@ -532,7 +587,9 @@ impl ClientShellState {
                 crate::api::schema::Method::TabCreate(params) => {
                     return self.begin_acp_tab_picker(params, outcome)
                 }
-                crate::api::schema::Method::WorkspaceCreate(mut params) if params.focus => {
+                crate::api::schema::Method::WorkspaceCreate(mut params)
+                    if params.focus && self.routes_workspaces_to_acp() =>
+                {
                     // Do not focus a temporary stock shell before the main ACP tab is ready.
                     params.focus = false;
                     return self.push_stock_endpoint_method_with_kind(

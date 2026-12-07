@@ -5,7 +5,7 @@ use crate::i18n::tr;
 use ratatui::{
     style::Color,
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph, Widget},
+    widgets::{Clear, Paragraph, Widget},
 };
 
 pub(super) fn render_mobile_notice_banner(
@@ -166,13 +166,14 @@ pub(super) fn render_notification_card(
     }
     .clamp(area.y, max_y);
     let rect = Rect::new(x, y, width, height);
-    Clear.render(rect, buffer);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(palette.overlay0))
-        .style(Style::default().bg(palette.panel_bg));
-    let inner = block.inner(rect);
-    block.render(rect, buffer);
+    let card_palette = crate::ui::chrome_modal_palette(palette);
+    let palette = &card_palette;
+    let Some(inner) = crate::ui::chrome_card(buffer, rect, palette.panel_bg) else {
+        return rect;
+    };
+    if inner.is_empty() {
+        return rect;
+    }
     Paragraph::new(Line::from(vec![
         Span::styled("●", Style::default().fg(dot_color)),
         Span::raw(" "),
@@ -492,6 +493,27 @@ mod tests {
             Some("second")
         );
         assert!(state.queued_notifications.is_empty());
+    }
+
+    #[test]
+    fn notification_edges_are_solid_without_glyphs() {
+        let palette = Palette::terminal_light();
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 60, 15));
+        let rect = render_visible_notification(
+            &mut buffer,
+            Rect::new(1, 2, 56, 12),
+            &notification(),
+            crate::config::ToastHerdrPosition::TopRight,
+            1,
+            &palette,
+        );
+        let card = crate::ui::chrome_modal_palette(&palette);
+        assert!(rect.height >= 3);
+        for x in rect.x..rect.right() {
+            let cell = &buffer[(x, rect.y)];
+            assert_eq!(cell.symbol(), " ");
+            assert_eq!(cell.bg, card.panel_bg);
+        }
     }
 
     #[test]

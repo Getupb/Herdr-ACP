@@ -6,8 +6,9 @@ import {modelEffortOptions,serveTabControls} from './tab-controls.mjs';
 import {OutputTurns} from './output-turns.mjs';
 import {ACP,Team,identifier,adapter,safe} from './team.mjs';
 import {Coordinator} from './coordinator.mjs';
+import {createCommunicationStatus} from './communication-policy.mjs';
 import {createHerdrStatus} from './herdr-status.mjs';
-import {catalog,languageOf,legacyLead,preferredLead,readPreferences,updatePreferences} from './terminal-preferences.mjs';
+import {catalog,languageOf,preferredLead,readPreferences,settingsFile,updatePreferences} from './terminal-preferences.mjs';
 
 const show=x=>process.stdout.write(typeof x==='string'?safe(x)+'\n':JSON.stringify(x,null,2)+'\n');
 const advancedHelp='Advanced: discover | register <adapter> <JSON> | probe <adapter> | new <agent> <adapter> [lead] | agents | lead <worker> <lead>|--none | link <a> <b> | unlink <a> <b> | send <to> <text> | inbox <agent> [after] | run <agent> [operator prompt] | close <agent> | help | exit';
@@ -32,19 +33,19 @@ let configs=await catalog({prefs,explicit,warn});
 const choose=id=>{const c=configs.get(identifier(id));if(!c)throw Error(tr('未找到 ACP 入口：'+id+'。可用 /acp 查看。','Unknown ACP adapter: '+id+'; use /acp to list adapters.'));return c;};
 const args=(s,n)=>{const a=s.trim().split(/\s+/);if(a.length!==n||!a[0])throw Error(tr('参数数量不正确','Wrong number of arguments'));return a.map(identifier);};
 const head=s=>{const m=s.match(/^(\S+)(?:\s+([\s\S]*))?$/);if(!m)throw Error(tr('缺少参数','Missing argument'));return [identifier(m[1]),m[2]??''];};
-const t=new Team();
+const communicationStatus=createCommunicationStatus(settingsFile);
+const t=new Team({communication:prefs.communication,status:communicationStatus});
 const status=createHerdrStatus();
 const coordinator=new Coordinator(t,{cwd,catalog:()=>[...configs].map(([id,config])=>({id,config,name:id}))});
 const shortcutHelp=()=>tr('/lang 语言  /main <ACP> 主 Agent  /acp 入口  /options 模型/推理  /strong 高推理  /help 帮助','/lang Language  /main <ACP> Lead agent  /acp Adapters  /options Model/effort  /strong High effort  /help Help');
 let multiline=null;
-const migrated=explicit?null:await legacyLead();
 if(prefsError)show(tr('设置读取失败：','Could not read settings: ')+prefsError.message);
 let tabLead=null;
 if(isPluginConsole&&process.env.HERDR_ACP_TAB_LEAD){
  tabLead=identifier(process.env.HERDR_ACP_TAB_LEAD);
  if(!configs.has(tabLead))throw Error(tr('所选 Agent 已不可用，请在设置 → 连接中检查。','The selected agent is unavailable. Check Settings → Connections.'));
 }
-const main=()=>tabLead??preferredLead(prefs,configs,migrated);
+const main=()=>tabLead??preferredLead(prefs);
 async function applyPreferences(next){
  const app=JSON.stringify(next.adapters??{})!==JSON.stringify(prefs.adapters??{});
  if(app){
@@ -54,6 +55,7 @@ async function applyPreferences(next){
    for(const entry of runtime)configs.set(...entry);
  }
  prefs=next;
+ t.setCommunication(next.communication);
  locale=languageOf(prefs.language)??'zh-CN';
 }
 const ready=()=>{const id=main();if(!id||!configs.has(id))throw Error(tr('请在左侧“设置 → 菜单 → 连接”接入 ACP 并选择主 Agent。终端也可用 /acp 和 /main。','Connect an ACP and choose a lead in the left sidebar: Settings → Menu → Connections. The /acp and /main commands also work.'));return id;};
@@ -183,7 +185,7 @@ const action=async(line)=>{
     const [id]=args(rest,1),c=new ACP(choose(id),cwd);
     try{const r=await c.initialize();return show({id,verified:true,protocolVersion:r.protocolVersion,agent:r.agentInfo?.name??null});}finally{c.stop();}
   }
-  case 'new':{const ids=rest.split(/\s+/);if(ids.length<2||ids.length>3)throw Error('Usage: new <agent> <adapter> [lead]');return show(await t.add(identifier(ids[0]),choose(ids[1]),cwd,ids[2]?identifier(ids[2]):null));}
+  case 'new':{const ids=rest.split(/\s+/);if(ids.length<2||ids.length>3)throw Error('Usage: new <agent> <adapter> [lead]');return show(await t.add(identifier(ids[0]),choose(ids[1]),cwd,ids[2]?identifier(ids[2]):null,{adapterId:identifier(ids[1])}));}
   case 'agents':return show([...t.members.values()].map(m=>({id:m.id,parent:m.parent,alive:!m.client.dead,links:t.allowed(m.id)})));
   case 'lead':{
     const [worker,target]=head(rest), lead=target==='--none'?null:identifier(target);
@@ -206,7 +208,8 @@ const end=()=>{if(signalExit)return;signalExit=true;t.end();rl.close();};
 for(const sig of ['SIGINT','SIGTERM'])process.on(sig,end);
 rl.on('SIGINT',end);
 show((tabLead?tr('Herdr ACP 团队控制台 · 本标签页 Agent：','Herdr ACP Team Console · Agent for this tab: '):tr('Herdr ACP 团队控制台 · 主 Agent：','Herdr ACP Team Console · Lead agent: '))+(main()??tr('未设置','Not set')));
-show(tr('工作目录：','Workspace: ')+cwd);show(tr('直接输入任务，主 Agent 自动启动成员、派发并收回结果。','Type a task. The lead starts agents, delegates, and collects their results.'));
+show(tr('工作目录：','Workspace: ')+cwd);show(main()?tr('直接输入任务，主 Agent 自动启动成员、派发并收回结果。','Type a task. The lead starts agents, delegates, and collects their results.')
+  :tr('未绑定主智能体。请为标签页选择智能体，或到「设置 → 连接」选择主智能体。','No main agent is bound. Choose an agent for a tab, or select a main agent in Settings > Connections.'));
 void status.publish(main(),'idle');
 if(process.stdin.isTTY)updatePrompt();
 try{
@@ -217,4 +220,4 @@ try{
    try{await applyPreferences(await readPreferences());if(await action(line)===false)break;}catch(e){show(tr('错误：','Error: ')+e.message);if(!process.stdin.isTTY)process.exitCode=1;}finally{busyAction=false;}
    if(process.stdin.isTTY)updatePrompt();
  }
-}finally{end();await outputs?.close().catch(()=>{});await tabControls?.close();await status.release();}
+}finally{end();await outputs?.close().catch(()=>{});await tabControls?.close();await communicationStatus?.close();await status.release();}

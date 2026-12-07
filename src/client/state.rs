@@ -29,6 +29,14 @@ impl RetiredDirectGraphics {
     }
 }
 
+#[cfg(windows)]
+pub(super) struct WindowsHostFrame {
+    boot_id: String,
+    workspace_id: String,
+    tab_id: Option<String>,
+    repaint_area: ratatui::layout::Rect,
+}
+
 /// State tracking for the thin client.
 pub(super) struct ClientState {
     /// Stateful semantic-frame encoder used when the server sends FrameData.
@@ -73,7 +81,7 @@ pub(super) struct ClientState {
     pub(super) redraw_on_focus_gained: bool,
     pub(super) repaint_pending: bool,
     #[cfg(windows)]
-    pub(super) windows_host_workspace: Option<(String, String)>,
+    pub(super) windows_host_frame: Option<WindowsHostFrame>,
     #[cfg(windows)]
     pub(super) windows_indicator_preview: Option<ratatui::layout::Rect>,
     #[cfg(windows)]
@@ -145,7 +153,7 @@ impl ClientState {
             redraw_on_focus_gained: false,
             repaint_pending: false,
             #[cfg(windows)]
-            windows_host_workspace: None,
+            windows_host_frame: None,
             #[cfg(windows)]
             windows_indicator_preview: None,
             #[cfg(windows)]
@@ -592,20 +600,36 @@ impl ClientState {
             frame_data
         };
         #[cfg(windows)]
-        let new_workspace = self
+        let (next_host_frame, reset_workspace, tab_refresh) = self
             .shell
             .as_ref()
-            .and_then(shell::ClientShellState::workspace_host_frame_key)
-            .filter(|&(boot_id, workspace_id)| {
-                self.windows_host_workspace
-                    .as_ref()
-                    .is_none_or(|(old_boot, old_workspace)| {
-                        old_boot != boot_id || old_workspace != workspace_id
-                    })
-            })
-            .map(|(boot_id, workspace_id)| (boot_id.to_owned(), workspace_id.to_owned()));
+            .and_then(|shell| shell.windows_host_frame_key(frame_data.width, frame_data.height))
+            .map_or(
+                (None, false, None),
+                |(boot_id, workspace_id, tab_id, repaint_area)| {
+                    let old = self.windows_host_frame.as_ref();
+                    let workspace_changed = old.is_none_or(|old| {
+                        old.boot_id != boot_id || old.workspace_id != workspace_id
+                    });
+                    let tab_changed = !workspace_changed
+                        && old.is_some_and(|old| old.tab_id.as_deref() != tab_id);
+                    let tab_refresh = old
+                        .filter(|_| tab_changed)
+                        .map(|old| old.repaint_area.union(repaint_area));
+                    let geometry_changed = old.is_some_and(|old| old.repaint_area != repaint_area);
+                    let next = (workspace_changed || tab_changed || geometry_changed).then(|| {
+                        WindowsHostFrame {
+                            boot_id: boot_id.into(),
+                            workspace_id: workspace_id.into(),
+                            tab_id: tab_id.map(str::to_owned),
+                            repaint_area,
+                        }
+                    });
+                    (next, workspace_changed, tab_refresh)
+                },
+            );
         #[cfg(windows)]
-        if new_workspace.is_some() {
+        if reset_workspace {
             // Keep the legacy Windows workaround limited to workspace switches.
             self.blit_encoder = render_ansi::BlitEncoder::new();
         }
@@ -626,6 +650,7 @@ impl ClientState {
             .and_then(|shell| shell.appearance_prompt_input_row(frame_data.cursor.as_ref()));
         #[cfg(windows)]
         let refresh = [
+            tab_refresh,
             next_prompt,
             self.windows_appearance_prompt
                 .filter(|old| Some(*old) != next_prompt),
@@ -641,8 +666,8 @@ impl ClientState {
         #[cfg(windows)]
         let encoded = if let Some(rect) = refresh {
             // An ambiguous-width icon can leave pixels in a neighboring cell
-            // that compares unchanged. Repaint only the editor row or retired
-            // overlay area, with final cells, without erasing the viewport.
+            // that compares unchanged. Repaint only the affected tab, editor,
+            // or retired overlay cells, with final content and no screen erase.
             self.blit_encoder.encode_refreshing_rect(
                 &frame_data,
                 self.repaint_pending,
@@ -669,8 +694,8 @@ impl ClientState {
         }
         self.blit_encoder.commit(frame_data, encoded);
         #[cfg(windows)]
-        if new_workspace.is_some() {
-            self.windows_host_workspace = new_workspace;
+        if next_host_frame.is_some() {
+            self.windows_host_frame = next_host_frame;
         }
         #[cfg(windows)]
         {

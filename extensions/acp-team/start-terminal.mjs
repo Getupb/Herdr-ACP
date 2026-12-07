@@ -2,7 +2,6 @@ import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {isAbsolute} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {setTimeout as sleep} from 'node:timers/promises';
 import {focusOrOpenDefaultConsole} from './default-console.mjs';
 
 const [binary,session,mode]=process.argv.slice(2);
@@ -19,15 +18,8 @@ async function currentSessionSocket(){
   const row=JSON.parse(stdout).sessions?.find(row=>row.name===session&&row.running===true);
   return typeof row?.socket_path==='string'&&isAbsolute(row.socket_path)?row.socket_path:null;
 }
-async function focusConsole({signal,retry=false}={}){
-  for(let n=0;n<(retry?36:1)&&!signal?.aborted;n++){
-    try{return await focusOrOpenDefaultConsole(call,{signal,cwd:process.env.ACP_TEAM_CWD,initial:process.cwd(),getSocketPath:currentSessionSocket});}
-    catch(e){
-      if(!retry)throw e;
-      await sleep(260,undefined,{signal}).catch(()=>{});
-    }
-  }
-  return null;
+async function focusConsole(){
+  return focusOrOpenDefaultConsole(call,{cwd:process.env.ACP_TEAM_CWD,initial:process.cwd(),getSocketPath:currentSessionSocket});
 }
 
 const listing=await call('plugin','list','--json');
@@ -38,9 +30,11 @@ if(mode==='--pane'){
   try{const result=await focusConsole();if(result)console.log(JSON.stringify(result));else process.exitCode=1;}
   catch{console.error('未连接到 Herdr 会话，请先双击 Start-Herdr-ACP.cmd。');process.exitCode=1;}
 }else{
-  const stop=new AbortController();
+  // Ordinary startup only attaches the TUI. It must never open or focus an
+  // agent, or rename/close tabs restored from an existing session.
   const client=spawn(binary,['--session',session],{stdio:'inherit',shell:false});
-  const done=new Promise((ok,fail)=>{client.once('exit',(code,signal)=>ok(code??(signal?1:0)));client.once('error',fail);});
-  const opening=focusConsole({signal:stop.signal,retry:true});
-  try{process.exitCode=await done;}finally{stop.abort();await opening;}
+  process.exitCode=await new Promise((ok,fail)=>{
+    client.once('exit',(code,signal)=>ok(code??(signal?1:0)));
+    client.once('error',fail);
+  });
 }

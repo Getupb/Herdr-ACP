@@ -64,10 +64,9 @@ pub(super) fn render_settings_overlay(
     palette: &Palette,
 ) -> Option<OverlayRender> {
     let acp_manager = settings.section == ClientSettingsSection::Connections;
-    let acp_exclusive = acp_manager
-        && (settings.acp_manage.busy.is_some()
-            || settings.acp_manage.edit.is_some()
-            || settings.acp_manage.confirm.is_some());
+    let acp_exclusive =
+        acp_manager && (settings.acp_manage.blocking() || settings.acp_manage.edit.is_some());
+    let acp_confirm = acp_manager && settings.acp_manage.confirm.is_some();
     let popup = settings_card_area(buffer.area)?;
     let modal_palette = chrome_modal_palette(palette);
     let palette = &modal_palette;
@@ -79,6 +78,8 @@ pub(super) fn render_settings_overlay(
     let close_width = display_width(close_label);
     let action_footer = if acp_exclusive {
         Rect::default()
+    } else if acp_confirm {
+        Rect::new(inner.x, inner.bottom() - 1, inner.width, 1)
     } else {
         Rect::new(
             inner.x,
@@ -100,6 +101,7 @@ pub(super) fn render_settings_overlay(
             .add_modifier(Modifier::BOLD),
     );
 
+    let language_saving = settings.language_save.is_some();
     let integration_badge = integration_updates_available
         || settings
             .integrations
@@ -121,7 +123,7 @@ pub(super) fn render_settings_overlay(
             tab_y += 1;
         }
         let rect = Rect::new(tab_x, tab_y, width, 1);
-        let active = *section == settings.section;
+        let active = *section == settings.section.tab_section();
         let style = if active {
             Style::default()
                 .fg(palette.accent_foreground())
@@ -149,17 +151,76 @@ pub(super) fn render_settings_overlay(
         tab_x = tab_x.saturating_add(width.saturating_add(1));
     }
 
-    let content = Rect::new(
+    let mut content = Rect::new(
         inner.x,
         tab_y + 3,
         inner.width,
         inner.bottom().saturating_sub(tab_y + 6),
     );
+    if settings.section.is_notification() {
+        let mut x = inner.x;
+        let mut y = tab_y + 2;
+        for &page in ClientSettingsSection::NOTIFICATION_PAGES {
+            let label = format!(" {} ", page.notification_label());
+            let width = display_width(&label).min(inner.width);
+            if x.saturating_add(width) > inner.right() {
+                x = inner.x;
+                y += 1;
+            }
+            if y >= inner.bottom().saturating_sub(2) {
+                break;
+            }
+            let rect = Rect::new(x, y, width, 1);
+            let style = if page == settings.section {
+                choice_style(true, palette)
+            } else {
+                Style::default().fg(palette.overlay1).bg(palette.panel_bg)
+            };
+            put_text(buffer, x, y, width, &label, style);
+            tab_hits.push((rect, page));
+            x = x.saturating_add(width + 1);
+        }
+        let bottom = content.bottom();
+        content.y = y.saturating_add(2).min(bottom);
+        content.height = bottom.saturating_sub(content.y);
+    }
+    if settings.section == ClientSettingsSection::Communication {
+        let y = tab_y + 2;
+        let footer_height = settings
+            .communication
+            .footer_height(inner.width)
+            .min(inner.bottom().saturating_sub(y + 2));
+        let footer_y = inner.bottom().saturating_sub(footer_height);
+        let body = Rect::new(inner.x, y, inner.width, footer_y.saturating_sub(y));
+        let footer = Rect::new(inner.x, footer_y, inner.width, footer_height);
+        let communication = crate::client::shell::communication_settings::draw(
+            buffer,
+            body,
+            footer,
+            &settings.communication,
+            palette,
+        );
+        return Some(OverlayRender {
+            area: popup,
+            settings_popup: popup,
+            settings_tabs: if settings.communication.exclusive() {
+                Vec::new()
+            } else {
+                tab_hits
+            },
+            acp_actions: communication.actions,
+            cancel: communication.cancel,
+            cursor: communication.cursor,
+            ..OverlayRender::default()
+        });
+    }
+
     let mut choice_hits = Vec::new();
     let mut appearance_hits = Vec::new();
     let mut appearance_cursor = None;
     let mut acp_view = acp_settings_view::AcpView::default();
     match settings.section {
+        ClientSettingsSection::Communication => unreachable!("handled above"),
         ClientSettingsSection::Theme => {
             let rect = Rect::new(content.x, content.y.saturating_sub(1), content.width, 1);
             appearance::draw_page_tabs(
@@ -349,7 +410,7 @@ pub(super) fn render_settings_overlay(
     let language = settings.section == ClientSettingsSection::AcpLanguage;
     let prompt = theme && settings.appearance_editor.prompt.is_some();
     let presets = theme && !prompt && settings.appearance_editor.page == Page::Presets;
-    let show_primary = prompt || (!acp_manager && !theme);
+    let show_primary = !language_saving && (prompt || (!acp_manager && !theme));
     let primary_label = if prompt {
         tr(" Enter save ", " Enter 保存 ")
     } else {
@@ -368,7 +429,7 @@ pub(super) fn render_settings_overlay(
     } else {
         (Rect::default(), buttons[0])
     };
-    let close = if acp_exclusive {
+    let close = if acp_exclusive || acp_confirm || language_saving {
         Rect::default()
     } else {
         let close = if acp_manager || presets {
@@ -384,29 +445,34 @@ pub(super) fn render_settings_overlay(
         inner.x,
         inner.bottom().saturating_sub(2),
         inner.width,
-        if acp_manager && settings.acp_manage.busy.is_some() {
-            tr(" Working… Please wait", " 正在处理，请稍候…")
+        if language_saving {
+            tr(" Saving language", " 正在保存语言")
+        } else if acp_manager && settings.acp_manage.blocking() {
+            ""
         } else if acp_manager && settings.acp_manage.edit.is_some() {
             tr(
-                " Tab Field · Enter Save · Esc Cancel",
-                " Tab 切换字段 · Enter 保存 · Esc 取消",
+                " Tab Field | Enter Save | Esc Cancel",
+                " Tab 切换字段 | Enter 保存 | Esc 取消",
             )
-        } else if acp_manager && settings.acp_manage.confirm.is_some() {
-            tr(" Enter Confirm · Esc Cancel", " Enter 确认 · Esc 取消")
         } else if acp_manager {
-            tr(
-                " ↑↓ Select · 1/2 Connection pages · Tab Settings section",
-                " ↑↓ 选择 · 1/2 切换连接分页 · Tab 切换设置选项卡",
-            )
+            ""
         } else if prompt {
             ""
         } else if theme {
             tr(
-                " ↑↓ Select · 1/2 Theme pages · Tab Settings section",
-                " ↑↓ 选择 · 1/2 切换主题分页 · Tab 切换设置选项卡",
+                " Up/Down Select | 1/2 Theme pages | Tab Settings section",
+                " Up/Down 选择 | 1/2 切换主题分页 | Tab 切换设置选项卡",
+            )
+        } else if settings.section.is_notification() {
+            tr(
+                " Up/Down Select | 1/2/3 Notification pages | Tab Settings section",
+                " Up/Down 选择 | 1/2/3 切换通知分页 | Tab 切换设置选项卡",
             )
         } else {
-            tr(" ↑↓ select  tab section", " ↑↓ 选择  Tab 切换选项卡")
+            tr(
+                " Up/Down select  tab section",
+                " Up/Down 选择  Tab 切换选项卡",
+            )
         },
         Style::default().fg(palette.overlay1).bg(palette.panel_bg),
     );
@@ -452,8 +518,16 @@ pub(super) fn render_settings_overlay(
         primary: if language { Rect::default() } else { primary },
         cancel: close,
         settings_popup: popup,
-        settings_tabs: if acp_exclusive { Vec::new() } else { tab_hits },
-        settings_choices: choice_hits,
+        settings_tabs: if acp_exclusive || language_saving {
+            Vec::new()
+        } else {
+            tab_hits
+        },
+        settings_choices: if language_saving {
+            Vec::new()
+        } else {
+            choice_hits
+        },
         appearance_actions: appearance_hits,
         acp_actions: acp_view.actions,
         cursor: appearance_cursor.or(acp_view.cursor),

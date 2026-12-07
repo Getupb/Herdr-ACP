@@ -6,7 +6,7 @@ pub(super) fn render_worktree_create_overlay(
     p: &Palette,
 ) -> Option<OverlayRender> {
     let popup = popup(b.area, 68, 12)?;
-    let inner = panel(b, popup, p.accent, p.panel_bg)?;
+    let inner = chrome_card(b, popup, p.panel_bg)?;
     put_text(
         b,
         inner.x,
@@ -113,7 +113,7 @@ pub(super) fn render_worktree_open_overlay(
 ) -> Option<OverlayRender> {
     let popup_height = (open.entries.len().saturating_mul(2) + 7).clamp(12, 26) as u16;
     let popup = popup(b.area, 96, popup_height)?;
-    let inner = panel(b, popup, p.accent, p.panel_bg)?;
+    let inner = chrome_card(b, popup, p.panel_bg)?;
     put_text(
         b,
         inner.x,
@@ -317,9 +317,10 @@ pub(super) fn render_worktree_remove_overlay(
     b: &mut Buffer,
     remove: &ClientWorktreeRemoveOverlay,
     p: &Palette,
+    danger_foreground: ratatui::style::Color,
 ) -> Option<OverlayRender> {
     let popup = popup(b.area, 72, 10)?;
-    let inner = panel(b, popup, p.red, p.panel_bg)?;
+    let inner = chrome_card(b, popup, p.panel_bg)?;
     put_text(
         b,
         inner.x,
@@ -406,7 +407,7 @@ pub(super) fn render_worktree_remove_overlay(
             crate::i18n::tr(" ↵ remove ", " ↵ 移除 ")
         },
         Style::default()
-            .fg(p.fill_foreground())
+            .fg(danger_foreground)
             .bg(p.red)
             .add_modifier(Modifier::BOLD),
     );

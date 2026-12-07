@@ -183,9 +183,304 @@ fn load_index(desc: &Path, known: &[PathBuf]) -> Option<Index> {
     Some(data)
 }
 
+// Keep communication polling bounded and independent of output artifact state.
+const COMM_HISTORY: usize = 80;
+const COMM_TTL_MS: u64 = 12 * 60 * 60 * 1000;
+const COMM_PENDING_TTL_MS: u64 = 270_000; // A coordinator round lasts at most four minutes.
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CommState {
+    Queued,
+    Working,
+    Complete,
+    Failed,
+    Blocked,
+    Handoff,
+    Message,
+}
+
+impl CommState {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Queued => tr("Queued", "\u{6392}\u{961f}\u{4e2d}"),
+            Self::Working => tr("Working", "\u{6267}\u{884c}\u{4e2d}"),
+            Self::Complete => tr("Complete", "\u{5df2}\u{5b8c}\u{6210}"),
+            Self::Failed => tr("Failed", "\u{5931}\u{8d25}"),
+            Self::Blocked => tr("Blocked", "\u{53d7}\u{963b}"),
+            Self::Handoff => tr("Handoff", "\u{4ea4}\u{63a5}"),
+            Self::Message => tr("Message", "\u{6d88}\u{606f}"),
+        }
+    }
+
+    fn pending(self) -> bool {
+        matches!(self, Self::Queued | Self::Working | Self::Handoff)
+    }
+
+    fn color(self, palette: &Palette) -> ratatui::style::Color {
+        match self {
+            Self::Queued => palette.overlay1,
+            Self::Working => palette.yellow,
+            Self::Complete => palette.green,
+            Self::Failed | Self::Blocked => palette.red,
+            Self::Handoff => palette.mauve,
+            Self::Message => palette.blue,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CommFailure {
+    Cancelled,
+    Permission,
+    Timeout,
+    Unavailable,
+    Busy,
+    NotStarted,
+    Stopped,
+    Invalid,
+    #[serde(other)]
+    Unspecified,
+}
+
+impl CommFailure {
+    fn label(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Cancelled => tr("Cancelled", "\u{5df2}\u{53d6}\u{6d88}"),
+            Self::Permission => tr("Permission", "\u{6743}\u{9650}\u{9650}\u{5236}"),
+            Self::Timeout => tr("Timeout", "\u{8d85}\u{65f6}"),
+            Self::Unavailable => tr("Unavailable", "\u{4e0d}\u{53ef}\u{7528}"),
+            Self::Busy => tr("Busy", "\u{6b63}\u{5fd9}"),
+            Self::NotStarted => tr("Not started", "\u{672a}\u{5f00}\u{59cb}"),
+            Self::Stopped => tr("Stopped", "\u{5df2}\u{505c}\u{6b62}"),
+            Self::Invalid => tr("Invalid task", "\u{4efb}\u{52a1}\u{65e0}\u{6548}"),
+            Self::Unspecified => return None,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+struct CommEvent {
+    from: String,
+    target: String,
+    state: CommState,
+    at: u64,
+    reason: Option<CommFailure>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommStatus {
+    socket: String,
+    pane: String,
+    updated_at: u64,
+    events: Vec<CommEvent>,
+}
+
+#[derive(Default)]
+struct CommPanel {
+    scope: Option<(String, String)>,
+    events: Vec<CommEvent>,
+    scroll: usize,
+    max_scroll: usize,
+}
+
+fn communication_dir() -> Option<PathBuf> {
+    let settings = match std::env::var_os("HERDR_ACP_TERMINAL_SETTINGS") {
+        Some(path) => PathBuf::from(path),
+        None => super::acp_tab_controls::helper_path()?
+            .parent()?
+            .parent()?
+            .parent()?
+            .join(".local-herdr-config")
+            .join("terminal-settings.json"),
+    };
+    if !local_absolute(&settings) {
+        return None;
+    }
+    Some(settings.parent()?.join("communication-status"))
+}
+
+fn communication_area(area: Rect) -> Option<Rect> {
+    if area.height < 8 || area.width < 12 {
+        return None;
+    }
+    // Leave three output rows on short screens, and keep the existing bottom row.
+    let comm_height = (area.height.saturating_sub(2) / 2).max(3);
+    Some(Rect::new(
+        area.x + 1,
+        area.bottom() - 1 - comm_height,
+        area.width - 1,
+        comm_height,
+    ))
+}
+
+fn same_socket(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.replace('/', "\\").to_lowercase() == b.replace('/', "\\").to_lowercase()
+    } else {
+        a == b
+    }
+}
+
+fn valid_agent_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 40
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+fn recent_timestamp(at: u64, now: u64) -> bool {
+    at != 0 && at <= now.saturating_add(120_000) && now.saturating_sub(at) <= COMM_TTL_MS
+}
+
+fn read_communication(dir: &Path, socket: &str, panes: &HashSet<&str>, now: u64) -> Vec<CommEvent> {
+    if panes.is_empty() || !dir.symlink_metadata().is_ok_and(|m| m.file_type().is_dir()) {
+        return Vec::new();
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    // One current task status per pane and directed route; peer notes have
+    // their own slot so a note cannot replace an active dispatch status.
+    let mut latest = HashMap::new();
+    for entry in entries.take(512).flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str().and_then(|s| s.strip_suffix(".json")) else {
+            continue;
+        };
+        if name.len() != 32
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            continue;
+        }
+        let Some(status) = read_small(&entry.path(), 32 * 1024)
+            .and_then(|bytes| serde_json::from_slice::<CommStatus>(&bytes).ok())
+        else {
+            continue;
+        };
+        if status.events.len() > COMM_HISTORY
+            || !recent_timestamp(status.updated_at, now)
+            || !panes.contains(status.pane.as_str())
+            || !same_socket(&status.socket, socket)
+        {
+            continue;
+        }
+        // The producer writes oldest first. Resolve same-millisecond phases
+        // in that order, not alphabetically or by the phase's enum variant.
+        for (index, event) in status.events.into_iter().enumerate() {
+            if !valid_agent_id(&event.from)
+                || !valid_agent_id(&event.target)
+                || !recent_timestamp(event.at, now)
+            {
+                continue;
+            }
+            let key = (
+                status.pane.clone(),
+                event.from.clone(),
+                event.target.clone(),
+                event.state == CommState::Message,
+            );
+            let order = (event.at, status.updated_at, name.to_owned(), index);
+            let entry = latest
+                .entry(key)
+                .or_insert_with(|| (order.clone(), event.clone()));
+            if order > entry.0 {
+                *entry = (order, event);
+            }
+        }
+    }
+    let mut events: Vec<_> = latest
+        .into_values()
+        .filter(|(_, event)| {
+            !event.state.pending() || now.saturating_sub(event.at) <= COMM_PENDING_TTL_MS
+        })
+        .collect();
+    events.sort_unstable_by(|(left, _), (right, _)| right.cmp(left));
+    events.truncate(COMM_HISTORY);
+    events.into_iter().map(|(_, event)| event).collect()
+}
+
+fn clipped_agent(name: &str, width: usize) -> String {
+    // The writer restricts IDs to ASCII, so character count equals display width.
+    if name.len() <= width {
+        return name.to_owned();
+    }
+    name.chars()
+        .take(width.saturating_sub(1))
+        .chain(std::iter::once('\u{2026}'))
+        .collect()
+}
+
+impl CommPanel {
+    fn render(
+        &mut self,
+        buf: &mut Buffer,
+        area: Rect,
+        scope: Option<(&str, &str)>,
+        style: Style,
+        heading: Style,
+        palette: &Palette,
+    ) {
+        let x = area.x + 1;
+        let width = usize::from(area.width - 1);
+        let events = self.events.as_slice();
+        let current = scope.is_some_and(|(boot, ws)| {
+            self.scope
+                .as_ref()
+                .is_some_and(|(b, w)| b == boot && w == ws)
+        });
+        let events = if current { events } else { &[] };
+        let title = tr("ACP activity", "\u{901a}\u{4fe1}\u{72b6}\u{6001}");
+        let rule = style.fg(palette.surface_dim);
+        buf.set_stringn(x, area.y, "\u{2500}".repeat(width), width, rule);
+        buf.set_stringn(x, area.y, title, width, heading);
+        let rows = usize::from((area.height - 1) / 2);
+        self.max_scroll = events.len().saturating_sub(rows);
+        self.scroll = self.scroll.min(self.max_scroll);
+        if events.is_empty() {
+            buf.set_stringn(
+                x,
+                area.y + 1,
+                tr(
+                    "No traffic yet",
+                    "\u{6682}\u{65e0}\u{901a}\u{4fe1}\u{52a8}\u{6001}",
+                ),
+                width,
+                style.fg(palette.overlay0),
+            );
+        }
+        for (i, event) in events.iter().skip(self.scroll).take(rows).enumerate() {
+            let y = area.y + 1 + 2 * i as u16;
+            let color = visible_file_color(event.state.color(palette), palette);
+            let label = match (event.state, event.reason.and_then(CommFailure::label)) {
+                (CommState::Failed, Some(reason)) => {
+                    format!("{}: {reason}", event.state.label())
+                }
+                _ => event.state.label().to_owned(),
+            };
+            buf.set_stringn(x, y, label, width, style.fg(color));
+            let pair_width = width.saturating_sub(3);
+            let left = (pair_width / 2).max(pair_width.saturating_sub(event.target.len()));
+            let right = pair_width.saturating_sub(left.min(event.from.len()));
+            let route = format!(
+                "{} \u{2192} {}",
+                clipped_agent(&event.from, left),
+                clipped_agent(&event.target, right)
+            );
+            buf.set_stringn(x, y + 1, route, width, style);
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct OutputPanel {
     pub(super) collapsed: bool,
+    communication: CommPanel,
     pane: Option<String>,
     data: Option<Index>,
     last: Option<Instant>,
@@ -264,6 +559,7 @@ impl OutputPanel {
         buf: &mut Buffer,
         area: Rect,
         pane: Option<&str>,
+        scope: Option<(&str, &str)>,
         palette: &Palette,
         hits: &mut ShellHitMap,
     ) {
@@ -324,7 +620,9 @@ impl OutputPanel {
                 }
             }
         }
-        let n = usize::from(area.height - 2);
+        let communication = communication_area(area);
+        let output_bottom = communication.map_or(footer, |rect| rect.y);
+        let n = usize::from(output_bottom.saturating_sub(area.y + 1));
         self.max_scroll = lines.len().saturating_sub(n);
         self.scroll = self.scroll.min(self.max_scroll);
         if lines.is_empty() {
@@ -389,6 +687,10 @@ impl OutputPanel {
         } else {
             ""
         };
+        if let Some(rect) = communication {
+            self.communication
+                .render(buf, rect, scope, style, heading, palette);
+        }
         buf.set_stringn(x + 2, footer, tip, w.saturating_sub(2), muted);
     }
 }
@@ -428,11 +730,19 @@ impl ClientShellState {
         {
             return false;
         }
-        let pane = self
-            .snapshot
+        let snapshot = self.snapshot.as_deref();
+        let pane = snapshot.and_then(|s| s.focused_pane_id.as_deref());
+        let scope =
+            snapshot.and_then(|s| Some((s.boot_id.as_str(), s.focused_workspace_id.as_deref()?)));
+        let same_scope = self
+            .outputs
+            .communication
+            .scope
             .as_ref()
-            .and_then(|s| s.focused_pane_id.as_deref());
-        if pane == self.outputs.pane.as_deref()
+            .map(|(boot, workspace)| (boot.as_str(), workspace.as_str()))
+            == scope;
+        if same_scope
+            && pane == self.outputs.pane.as_deref()
             && self
                 .outputs
                 .last
@@ -440,16 +750,46 @@ impl ClientShellState {
         {
             return false;
         }
+
         let data = current_address(self).and_then(|(_, file, dirs)| load_index(&file, &dirs));
+        let events = (|| {
+            let (_, workspace) = scope?;
+            let panes = snapshot?
+                .panes
+                .iter()
+                .filter(|p| p.workspace_id == workspace)
+                .map(|p| p.pane_id.as_str())
+                .collect::<HashSet<_>>();
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?;
+            Some(read_communication(
+                &communication_dir()?,
+                &crate::api::socket_path().to_string_lossy(),
+                &panes,
+                u64::try_from(now_ms.as_millis()).ok()?,
+            ))
+        })()
+        .unwrap_or_default();
         self.outputs.last = Some(now);
-        if pane == self.outputs.pane.as_deref() && self.outputs.data == data {
-            return false;
+        let output_changed = pane != self.outputs.pane.as_deref() || self.outputs.data != data;
+        if output_changed {
+            self.outputs.pane = pane.map(str::to_owned);
+            self.outputs.data = data;
+            self.outputs.scroll = 0;
+            self.outputs.error = false;
         }
-        self.outputs.pane = pane.map(str::to_owned);
-        self.outputs.data = data;
-        self.outputs.scroll = 0;
-        self.outputs.error = false;
-        true
+        let communication = &mut self.outputs.communication;
+        let comm_changed = !same_scope || communication.events != events;
+        if !same_scope {
+            communication.scope =
+                scope.map(|(boot, workspace)| (boot.to_owned(), workspace.to_owned()));
+            communication.scroll = 0;
+        }
+        if comm_changed {
+            communication.events = events;
+        }
+        output_changed || comm_changed
     }
 
     pub(super) fn route_outputs_mouse(
@@ -464,7 +804,17 @@ impl ClientShellState {
         {
             return false;
         }
+        let communication_wheel = communication_area(self.hits.output_area)
+            .is_some_and(|area| super::contains(area, (mouse.column, mouse.row)));
         match mouse.kind {
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if communication_wheel => {
+                let comm = &mut self.outputs.communication;
+                comm.scroll = if mouse.kind == MouseEventKind::ScrollUp {
+                    comm.scroll.saturating_sub(2)
+                } else {
+                    comm.scroll.saturating_add(2).min(comm.max_scroll)
+                };
+            }
             MouseEventKind::ScrollUp => self.outputs.scroll = self.outputs.scroll.saturating_sub(3),
             MouseEventKind::ScrollDown => {
                 self.outputs.scroll = self
@@ -599,7 +949,7 @@ mod tests {
         let redraw = |state: &mut ClientShellState, buf: &mut Buffer, area| {
             state
                 .outputs
-                .render(buf, area, Some("fixture"), &palette, &mut state.hits);
+                .render(buf, area, Some("fixture"), None, &palette, &mut state.hits);
         };
         redraw(&mut state, &mut buffer, area);
         assert_eq!(buffer[(2, 0)].fg, palette.overlay0);
@@ -640,6 +990,170 @@ mod tests {
         assert!(!state.outputs.collapsed);
         redraw(&mut state, &mut buffer, area);
         assert_eq!(state.hits.output_rows.len(), 2);
+    }
+
+    #[test]
+    fn communication_feed_is_newest_first_and_isolated_to_current_live_panes() {
+        let now = COMM_TTL_MS + 10_000;
+        let dir = std::env::temp_dir().join(format!(
+            "herdr-communication-rs-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        fs::create_dir(&dir).unwrap();
+        let update =
+            |suffix: usize, socket: &str, pane: &str, at: u64, events: serde_json::Value| {
+                let file = dir.join(format!("{suffix:032x}.json"));
+                fs::write(
+                    file,
+                    serde_json::to_vec(&serde_json::json!({
+                        "socket": socket, "pane": pane, "updatedAt": at, "events": events,
+                    }))
+                    .unwrap(),
+                )
+                .unwrap();
+            };
+        update(
+            1,
+            "socket",
+            "w1:p1",
+            now,
+            serde_json::json!([
+                {"from":"codex-acp","target":"trae","state":"failed","reason":"stopped","at":now-10},
+                {"from":"codex-acp","target":"trae","state":"queued","at":now},
+                {"from":"codex-acp","target":"trae","state":"working","at":now},
+                {"from":"codex-acp","target":"trae","state":"complete","at":now},
+                {"from":"codex-acp","target":"trae","state":"message","at":now},
+                {"from":"codex-acp","target":"trae\u{000a}","state":"message","at":now},
+            ]),
+        );
+        update(
+            2,
+            "socket",
+            "w1:p2",
+            now,
+            serde_json::json!([
+                {"from":"trae","target":"codex-acp","state":"handoff","at":now-5},
+                {"from":"codex-acp","target":"codebuddy","state":"failed","reason":"cancelled","at":now-2},
+                {"from":"codex-acp","target":"qoder","state":"working","at":now-COMM_PENDING_TTL_MS-1},
+            ]),
+        );
+        update(
+            3,
+            "socket",
+            "w2:p1",
+            now,
+            serde_json::json!([
+                {"from":"qoder","target":"trae","state":"complete","at":now},
+            ]),
+        );
+        update(
+            4,
+            "different",
+            "w1:p1",
+            now,
+            serde_json::json!([
+                {"from":"qoder","target":"trae","state":"failed","at":now},
+            ]),
+        );
+        update(
+            5,
+            "socket",
+            "w1:p1",
+            1,
+            serde_json::json!([
+                {"from":"qoder","target":"trae","state":"blocked","at":now},
+            ]),
+        );
+        let events = read_communication(&dir, "socket", &HashSet::from(["w1:p1", "w1:p2"]), now);
+        assert_eq!(
+            events.iter().map(|e| e.state).collect::<Vec<_>>(),
+            [
+                CommState::Message,
+                CommState::Complete,
+                CommState::Failed,
+                CommState::Handoff
+            ]
+        );
+        assert_eq!(events[2].reason, Some(CommFailure::Cancelled));
+        for index in 1..=5 {
+            fs::remove_file(dir.join(format!("{index:032x}.json"))).unwrap();
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn communication_and_outputs_keep_separate_scroll_regions_and_toggle() {
+        let config = ClientShellConfig::from_config(&crate::config::Config::default());
+        let mut state = ClientShellState::new(config);
+        state.config.mouse_capture = true;
+        state.outputs.pane = Some("w1:p1".into());
+        state.outputs.communication.scope = Some(("boot".into(), "w1".into()));
+        state.outputs.communication.events = vec![
+            CommEvent {
+                from: "codex-acp".into(),
+                target: "trae".into(),
+                state: CommState::Working,
+                at: 100,
+                reason: None,
+            };
+            40
+        ];
+        state.outputs.data = Some(Index {
+            token: "".into(),
+            root: PathBuf::new(),
+            turns: vec![Turn {
+                number: 1,
+                paths: (0..40).map(|n| format!("report-{n}.pdf")).collect(),
+                cloud: vec![],
+            }],
+        });
+        let area = Rect::new(0, 0, 26, 18);
+        let mut buf = Buffer::empty(area);
+        let palette = state.config.palette.clone();
+        state.outputs.render(
+            &mut buf,
+            area,
+            Some("w1:p1"),
+            Some(("boot", "w1")),
+            &palette,
+            &mut state.hits,
+        );
+        let communication = communication_area(area).unwrap();
+        assert!(state
+            .hits
+            .output_rows
+            .iter()
+            .all(|hit| hit.area.bottom() <= communication.y));
+        assert_eq!(state.hits.output_toggle.y, area.bottom() - 1);
+        assert_eq!(buf[(2, communication.y)].symbol(), tr("A", "\u{901a}"));
+        assert_eq!(
+            buf[(2, communication.y + 1)].fg,
+            visible_file_color(palette.yellow, &palette)
+        );
+        let scroll = |state: &mut ClientShellState, row| {
+            let mut out = ClientShellInput::default();
+            assert!(state.route_outputs_mouse(
+                MouseEvent {
+                    kind: MouseEventKind::ScrollDown,
+                    column: 4,
+                    row,
+                    modifiers: crossterm::event::KeyModifiers::empty(),
+                },
+                &mut out
+            ));
+            assert!(out.repaint);
+        };
+        scroll(&mut state, communication.y + 1);
+        assert_eq!(state.outputs.communication.scroll, 2);
+        assert_eq!(state.outputs.scroll, 0);
+        scroll(&mut state, 1);
+        assert_eq!(state.outputs.scroll, 3);
+        assert_eq!(state.outputs.communication.scroll, 2);
+        assert!(communication_area(Rect::new(0, 0, 26, 7)).is_none());
     }
 
     #[test]

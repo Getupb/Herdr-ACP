@@ -95,8 +95,10 @@ test('an idle Codex tab does not create a session, and its turns reuse one sessi
  const config=join(tmp,'adapters.json'),settings=join(tmp,'settings.json'),trace=join(tmp,'methods.txt');
  const fixture={command:process.execPath,args:[file('native-manager-fixture.mjs'),'--trace='+trace,'--echo']};
  await writeFile(config,JSON.stringify({'codex-acp':fixture}));
- await run(config,settings,['/status','/quit'],{},tmp);
+ const unbound=await run(config,settings,['/lang en','/main','/status','/quit'],{},tmp);
+ assert.match(unbound,/Current lead agent: Not set/);
  assert.equal(await readFile(trace,'utf8').catch(e=>e.code),'ENOENT');
+ await writeFile(settings,JSON.stringify({adapter:'codex-acp',language:'en'}));
  await run(config,settings,['/options','one','two','/quit'],{},tmp);
  assert.deepEqual((await readFile(trace,'utf8')).trim().split('\n'),['initialize','session/new','session/prompt','session/prompt']);
 });

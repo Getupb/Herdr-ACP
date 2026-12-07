@@ -3,7 +3,7 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph, Widget},
+    widgets::{Clear, Paragraph, Widget},
 };
 
 use crate::{
@@ -61,13 +61,11 @@ pub(crate) fn render_copy_feedback_buffer(
         return feedback_area;
     }
 
-    Clear.render(feedback_area, buffer);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(palette.green))
-        .style(Style::default().bg(palette.panel_bg));
-    let inner = block.inner(feedback_area);
-    block.render(feedback_area, buffer);
+    let card_palette = super::chrome_modal_palette(palette);
+    let palette = &card_palette;
+    let Some(inner) = super::chrome_card(buffer, feedback_area, palette.panel_bg) else {
+        return feedback_area;
+    };
 
     if inner.height == 0 {
         return feedback_area;

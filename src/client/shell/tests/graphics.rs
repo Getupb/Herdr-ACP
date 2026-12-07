@@ -313,6 +313,7 @@ fn every_dialog_and_menu_occludes_its_panel_not_the_whole_screen() {
             section: ClientSettingsSection::Theme,
             selected: 0,
             appearance_editor: Default::default(),
+            communication: Default::default(),
             appearance: Default::default(),
 
             original_theme_name: String::new(),
@@ -324,6 +325,7 @@ fn every_dialog_and_menu_occludes_its_panel_not_the_whole_screen() {
             installing_integrations: false,
             acp: NativeAcpSettings::default(),
             acp_message: None,
+            language_save: None,
             acp_manage: AcpManage::default(),
         })),
     ];
@@ -556,4 +558,82 @@ fn popup_terminal_keeps_own_graphics_and_hides_only_background_overlap() {
         inside
     ));
     assert!(!String::from_utf8_lossy(&frame.graphics.clone().into_inline_bytes()).contains("a=t"));
+}
+
+#[cfg(windows)]
+#[test]
+fn switching_tabs_repaints_the_pane_and_tab_strip_without_clearing_or_touching_the_sidebar() {
+    use crate::client::state::ClientState;
+
+    let mut client = ClientState::test_new();
+    let (cols, rows) = (100, 30);
+    let mut first = snapshot();
+    let mut next_tab = first.tabs[0].clone();
+    next_tab.tab_id = "tab_second".into();
+    next_tab.label = "Second".into();
+    next_tab.focused = false;
+    first.tabs.push(next_tab);
+
+    let shell = client.shell.as_mut().unwrap();
+    shell.set_snapshot(Box::new(first.clone()));
+    shell.set_pane_surface(surface());
+    let layout = shell.layout(cols, rows);
+    assert!(!layout.sidebar.is_empty());
+    assert!(!layout.tab_bar.is_empty());
+
+    let mut previous = Buffer::empty(Rect::new(0, 0, cols, rows));
+    previous[(0, 0)].set_symbol("W"); // The unchanged sidebar must not be redrawn.
+    let pane_x = layout.pane_surface.x;
+    let pane_y = layout.pane_surface.y;
+    previous[(pane_x + 2, pane_y)].set_symbol("·");
+    previous[(pane_x + 5, pane_y)].set_symbol("→");
+    let previous = FrameData::from_ratatui_buffer(&previous, None);
+    let mut output = Vec::new();
+    assert!(client.try_present_frame_to(&mut output, previous.clone()));
+    output.clear();
+
+    first.revision = 2;
+    first.focused_tab_id = Some("tab_second".into());
+    first.workspaces[0].active_tab_id = "tab_second".into();
+    first.tabs[0].focused = false;
+    first.tabs[1].focused = true;
+    first.panes[0].tab_id = "tab_second".into();
+    let shell = client.shell.as_mut().unwrap();
+    shell.set_snapshot(Box::new(first));
+
+    // A placeholder/old frame must not consume the tab repaint.
+    let strip_cursor = format!("\x1b[{};{}H", layout.tab_bar.y + 1, layout.tab_bar.x + 1);
+    assert!(client.try_present_frame_to(&mut output, previous));
+    assert!(!std::str::from_utf8(&output)
+        .unwrap()
+        .contains(&strip_cursor));
+    output.clear();
+
+    let mut next_surface = surface();
+    next_surface.projection_revision = 2;
+    next_surface.surface_revision = 2;
+    client
+        .shell
+        .as_mut()
+        .unwrap()
+        .set_pane_surface(next_surface);
+
+    let mut next = Buffer::empty(Rect::new(0, 0, cols, rows));
+    next[(0, 0)].set_symbol("W");
+    let next = FrameData::from_ratatui_buffer(&next, None);
+    assert!(client.try_present_frame_to(&mut output, next.clone()));
+    let text = std::str::from_utf8(&output).unwrap();
+    assert!(!text.contains("\x1b[2J"));
+    assert!(!text.contains(['W', '·', '→']));
+    assert!(text.contains(&strip_cursor));
+    // These unchanged blanks still get rewritten so a host-specific wide
+    // trailing cell cannot survive next to punctuation from the old tab.
+    let pane_cursor = format!("\x1b[{};{}H       ", pane_y + 1, pane_x + 1);
+    assert!(text.contains(&pane_cursor));
+
+    output.clear();
+    assert!(client.try_present_frame_to(&mut output, next));
+    assert!(!std::str::from_utf8(&output)
+        .unwrap()
+        .contains(&strip_cursor));
 }

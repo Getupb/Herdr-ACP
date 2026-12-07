@@ -1,9 +1,8 @@
-import {catalog,languageOf,legacyLead,preferredLead,readPreferences,updatePreferences} from './terminal-preferences.mjs';
+import {normalizeCommunication} from './communication-policy.mjs';
+import {catalog,catalogSources,languageOf,preferredLead,readPreferences,updatePreferences} from './terminal-preferences.mjs';
 import {identifier,safe} from './team.mjs';
 import {manage} from './native-manager.mjs';
 import {requestTabControls} from './tab-controls.mjs';
-import {localProviders} from './local-clis.mjs';
-const names=new Map(localProviders.map(({id,name})=>[id,name]));
 
 const [action='list',value,...extra]=process.argv.slice(2);
 try{
@@ -24,7 +23,42 @@ try{
     if(!['default','high'].includes(value)||extra.length)throw Error('Effort must be default or high');
     const prefs=await updatePreferences({effort:value});
     console.log(JSON.stringify({language:languageOf(prefs.language)??'zh-CN',adapter:prefs.adapter??null,adapters:[],effort:prefs.effort}));
-  }else if(action==='adapter'||action==='list'||action==='choices'){
+  }else if(action==='comm-list'||action==='comm-save'){
+    if(extra.length)throw Error('Invalid communication settings request');
+    let prefs=await readPreferences();
+    const {available,defined}=await catalogSources({prefs});
+    const adapter=preferredLead(prefs);
+    if(action==='comm-save'){
+      let raw=value;
+      if(raw===undefined){
+        const chunks=[];
+        let size=0;
+        for await(const chunk of process.stdin){
+          size+=chunk.length;
+          if(size>1100000)throw Error('Communication draft is too large');
+          chunks.push(chunk);
+        }
+        raw=Buffer.concat(chunks).toString('utf8');
+      }
+      if(typeof raw!=='string'||raw.length>350000)throw Error('Communication draft is too large');
+      const communication=normalizeCommunication(JSON.parse(raw),{strict:true});
+      prefs=await updatePreferences({communication});
+    }
+    const catalogIds=[...new Set([...available.keys(),...defined,adapter])].filter(id=>{
+      try{identifier(id);return true;}catch{return false;}
+    });
+    const communication=normalizeCommunication(prefs.communication);
+    const adapters=[...new Set([...catalogIds,...communication.blocked,...Object.keys(communication.agents),
+      ...Object.keys(communication.fallbacks),...Object.values(communication.fallbacks).flat()])].sort();
+    const {providers}=await manage('inventory');
+    console.log(JSON.stringify({communication,adapter,adapters,providers:providers.filter(row=>
+      row.cliState==='installed'&&row.loginState==='logged-in')}));
+  }else if(action==='choices'){
+    // Passive inventory only: never start a model or run a pending login test.
+    const {providers,...snapshot}=await manage('inventory');
+    console.log(JSON.stringify({...snapshot,providers:providers.filter(row=>
+      row.cliState==='installed'&&row.loginState==='logged-in')}));
+  }else if(action==='adapter'||action==='list'){
     let prefs=await readPreferences();
     const available=await catalog({prefs});
     if(action==='adapter'){
@@ -35,9 +69,8 @@ try{
     const adapters=[...available.keys()].sort();
     console.log(JSON.stringify({
       language:languageOf(prefs.language)??'zh-CN',
-      adapter:preferredLead(prefs,available,await legacyLead()),
-      adapters,effort:prefs.effort==='high'?'high':'default',
-      ...(action==='choices'?{providers:adapters.map(id=>({id,name:names.get(id)??id}))}:{})
+      adapter:preferredLead(prefs),
+      adapters,effort:prefs.effort==='high'?'high':'default'
     }));
   }else console.log(JSON.stringify(await manage(action,value,...extra)));
 }catch(e){

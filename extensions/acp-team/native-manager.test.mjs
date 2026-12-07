@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,writeFile,realpath,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {offeredLoginPlan,parseCliLoginState} from './local-clis.mjs';
@@ -23,7 +23,7 @@ async function testHome(t,adapters={}){
     try{return JSON.parse((await exec(process.execPath,[helper,...args],{env,windowsHide:true})).stdout);}
     catch(e){return JSON.parse(e.stdout);}
   }
-  return {root,file,run};
+  return {root,file,run,env};
 }
 const profile=(...args)=>({command:process.execPath,args:[fixture,...args]});
 const provider=(snapshot,id)=>snapshot.providers.find(p=>p.id===id);
@@ -66,12 +66,8 @@ test('main agent proposal chooses only a vetted action and cannot inject a comma
   await run('language','en');
   await run('adapter','safe-main');
   const before=await readFile(file,'utf8');
-  // agy may be present or absent on this machine. We never apply a real package installation.
-  assert.match((await run('assistant','agy')).error,/Confirm the selected main agent/);
-  assert.match((await run('assistant','agy','unsafe-main')).error,/main agent changed/i);
-  const result=await run('assistant','agy','safe-main');
-  assert.ok(['create','download'].includes(result.proposal.action));
-  assert.notEqual(result.proposal.command,'do-not-use');
+  assert.match((await run('assistant','qwen')).error,/Confirm the selected main agent/);
+  assert.match((await run('assistant','qwen','unsafe-main')).error,/main agent changed/i);
   const guide=await run('assistant','qwen','safe-main');
   assert.equal(guide.proposal.action,'manual-guide');
   assert.equal(guide.proposal.command,undefined);
@@ -83,11 +79,51 @@ test('main agent proposal chooses only a vetted action and cannot inject a comma
   const applied=await run('create','worker-target',process.execPath,JSON.stringify([fixture]));
   assert.equal(provider(applied,'worker-target').acpState,'verified');
   await run('adapter','unsafe-main');
-  assert.match((await run('assistant','agy','unsafe-main')).error,/allowed recommendation/);
+  assert.match((await run('assistant','qwen','unsafe-main')).error,/allowed recommendation/);
   await run('adapter','cautious-main');
-  const noPlan=await run('assistant','agy','cautious-main');
+  const noPlan=await run('assistant','qwen','cautious-main');
   assert.equal(noPlan.proposal,undefined);
   assert.match(noPlan.message,/no verifiable ACP integration/i);
+});
+
+test('a built-in recipe is proposed without a main agent and only runs after exact review',async t=>{
+  const {root,run,env,file}=await testHome(t);
+  const trace=join(root,'requests.txt');
+  const tools=join(root,'bin');
+  for(const key of Object.keys(env))if(['PATH','APPDATA','LOCALAPPDATA','USERPROFILE','HOME','HERDR_ACP_PREVIOUS_ROOT','CODEX_HOME'].includes(key.toUpperCase()))delete env[key];
+  Object.assign(env,{PATH:tools,APPDATA:join(root,'roaming'),LOCALAPPDATA:join(root,'local'),HOME:root,USERPROFILE:root,CODEX_HOME:join(root,'codex')});
+  await mkdir(tools);
+  const stub='process.argv.push('+JSON.stringify('--trace='+trace)+');await import('+JSON.stringify(pathToFileURL(fixture).href)+');';
+  let entry;
+  if(process.platform==='win32'){
+    const pkg=join(tools,'node_modules','herdr-test-codebuddy');
+    await mkdir(pkg,{recursive:true});
+    await writeFile(join(pkg,'package.json'),JSON.stringify({name:'herdr-test-codebuddy',bin:{codebuddy:'bin.mjs'}}));
+    entry=join(pkg,'bin.mjs');
+    await writeFile(entry,stub);
+    await writeFile(join(tools,'codebuddy.cmd'),'"%dp0%\\node_modules\\herdr-test-codebuddy\\bin.mjs" %*');
+  }else{
+    entry=join(tools,'codebuddy');
+    await writeFile(entry,'#!'+process.execPath+'\n'+stub,{mode:0o700});
+  }
+  const inventory=await run('inventory');
+  assert.equal(inventory.adapter,null);
+  assert.equal(provider(inventory,'codebuddy').canCreate,true);
+  const result=await run('assistant','codebuddy','--local');
+  assert.deepEqual(result.proposal,{id:'codebuddy',action:'create',source:'built-in',
+    command:process.platform==='win32'?process.execPath:await realpath(entry),
+    args:process.platform==='win32'?[await realpath(entry),'--acp']:['--acp']});
+  assert.deepEqual((await run('assistant','codebuddy')).proposal,result.proposal);
+  assert.deepEqual((await run('connect-plan','codebuddy')).proposal,result.proposal);
+  assert.equal(await readFile(trace,'utf8').catch(e=>e.code),'ENOENT','proposal starts no adapter or model');
+  assert.equal(await readFile(file,'utf8').catch(e=>e.code),'ENOENT');
+  assert.match((await run('create','codebuddy',result.proposal.command,'[]')).error,/configuration changed|\u53d1\u751f\u53d8\u5316/i);
+  assert.equal(await readFile(trace,'utf8').catch(e=>e.code),'ENOENT','mismatched confirmation starts nothing');
+  const applied=await run('create','codebuddy',result.proposal.command,JSON.stringify(result.proposal.args));
+  assert.equal(applied.adapter,null);
+  assert.equal(provider(applied,'codebuddy').acpState,'verified');
+  assert.equal(await readFile(trace,'utf8'),'initialize\nsession/new\n');
+  assert.ok(JSON.parse(await readFile(file,'utf8')).adapters.codebuddy);
 });
 
 test('official ACP evidence fetch passes no credentials and emits only fixed facts',async()=>{
@@ -117,20 +153,15 @@ test('only authoritative status output is accepted and raw credentials never lea
   assert.equal(state('qoder',0,'Logged in'),'unknown');
 });
 
-test('login plans use fixed argv for the installed CLI and never simulate input to guided clients',async t=>{
+test('login opens stock vendor argv for every installed CLI, not an ACP or sign-in subcommand',async t=>{
   const cli={command:process.execPath,prefix:['vendor-bin.js'],path:'traex.exe'};
-  assert.deepEqual(offeredLoginPlan({id:'trae'},cli).args,['vendor-bin.js','login']);
+  for(const id of ['codebuddy','qoder-cn','qoder','agy','trae','doubao','codex-acp','claude-acp','qwen','goose','opencode','gemini']){
+    assert.deepEqual(offeredLoginPlan({id},cli),{command:cli.command,args:cli.prefix,mode:'direct'},id);
+  }
   assert.equal(offeredLoginPlan({id:'trae'},{...cli,path:'trae.exe'}),null,'desktop TRAE launcher is not a CLI');
-  const claude=offeredLoginPlan({id:'claude-acp'},cli);
   assert.deepEqual(offeredLoginPlan({id:'claude-acp'},cli,'logout').args,['vendor-bin.js','auth','logout']);
   assert.deepEqual(offeredLoginPlan({id:'codex-acp'},cli,'logout').args,['vendor-bin.js','logout']);
   assert.equal(offeredLoginPlan({id:'qwen'},cli,'logout').mode,'guided');
-  assert.deepEqual(claude.args,['vendor-bin.js','auth','login']);
-  assert.equal(claude.mode,'interactive');
-  const codebuddy=offeredLoginPlan({id:'codebuddy'},cli);
-  assert.deepEqual(codebuddy.args,['vendor-bin.js']);
-  assert.equal(codebuddy.mode,'guided');
-  assert.equal(codebuddy.guide,'/login');
   const {file,run}=await testHome(t,{'custom-acp':profile()});
   const status=await run('login-status','custom-acp');
   assert.equal(status.providers.length,1);
@@ -171,7 +202,8 @@ test('Scan CLI lists the whole catalog with HTTPS vendor install plans and upper
  assert.equal(provider(data,'grok').download,'https://grok.com/product/download');
  assert.equal(provider(data,'deepseek').name,'DeepSeek Harness');
  assert.equal(provider(data,'deepseek').download,'https://www.npmjs.com/package/@deepseek-ai/dsh');
- assert.equal(provider(data,'deepseek').canVerify,false,'adding a CLI does not register an ACP');
+ assert.equal(provider(data,'deepseek').configured,false,'a detected recipe does not register an ACP');
+ assert.ok(['none','detected'].includes(provider(data,'deepseek').acpState));
  for(const id of expected)assert.ok(provider(data,id),id);
  for(const item of data.providers){
    assert.match(item.name,/^[A-Z]/);
@@ -179,4 +211,47 @@ test('Scan CLI lists the whole catalog with HTTPS vendor install plans and upper
    assert.ok(['npm','guide'].includes(item.downloadMode));
  }
  assert.equal(await readFile(file,'utf8').catch(e=>e.code),'ENOENT');
+});
+
+test('reuse previews an existing package without execution and rechecks the reviewed file before launch', async t=>{
+  const {root,run,env,file}=await testHome(t);
+  const bin=join(root,'bin');
+  const external=join(root,'externally installed apps');
+  const pkg=join(external,'node_modules','@agentclientprotocol','codex-acp');
+  const trace=join(root,'existing-trace.txt');
+  const stub='process.argv.push('+JSON.stringify('--trace='+trace)+');await import('+JSON.stringify(pathToFileURL(fixture).href)+');';
+  for(const key of Object.keys(env))if(['PATH','APPDATA','LOCALAPPDATA','USERPROFILE','HOME','HERDR_ACP_PREVIOUS_ROOT','CODEX_HOME'].includes(key.toUpperCase()))delete env[key];
+  Object.assign(env,{PATH:bin,APPDATA:join(root,'roaming'),LOCALAPPDATA:join(root,'local'),HOME:root,USERPROFILE:root,CODEX_HOME:join(root,'codex')});
+  await mkdir(pkg,{recursive:true});
+  await mkdir(bin);
+  if(process.platform==='win32'){
+    const dummy=join(bin,'node_modules','herdr-test-codex');
+    await mkdir(dummy,{recursive:true});
+    await writeFile(join(dummy,'package.json'),JSON.stringify({name:'herdr-test-codex',bin:{codex:'cli.mjs'}}));
+    await writeFile(join(dummy,'cli.mjs'),'process.exit(1);');
+    await writeFile(join(bin,'codex.cmd'),'"%dp0%\\node_modules\\herdr-test-codex\\cli.mjs" %*');
+  }else{
+    await writeFile(join(bin,'codex'),'#!'+process.execPath+'\nprocess.exit(1);',{mode:0o700});
+  }
+  const entry=join(pkg,'index.mjs');
+  await writeFile(join(pkg,'package.json'),JSON.stringify({name:'@agentclientprotocol/codex-acp',bin:{'codex-acp':'index.mjs'}}));
+  await writeFile(entry,stub);
+  const ask=await run('connect-plan','codex-acp');
+  assert.equal(ask.proposal.action,'install-wrapper');
+  const preview=(await run('find-adapter','codex-acp','directory',external)).proposal;
+  assert.equal(preview.action,'create-selected');
+  assert.equal(preview.args[0],await realpath(entry));
+  const read=(p)=>readFile(p,'utf8').catch(e=>e.code);
+  assert.equal(await read(trace),'ENOENT');
+  assert.equal(await read(file),'ENOENT');
+  const accept=(r)=>run('accept-selected',r.id,r.selection.kind,r.selection.path,r.command,JSON.stringify(r.args),r.selection.fingerprint);
+  await writeFile(entry,stub+'; // changed');
+  assert.ok((await accept(preview)).error);
+  assert.equal(await read(trace),'ENOENT');
+  const fresh=(await run('find-adapter','codex-acp','file',entry)).proposal;
+  assert.equal(fresh.action,'create-selected');
+  const reused=await accept(fresh);
+  assert.match(reused.message,/ACP/);
+  assert.equal(await read(trace),'initialize\n');
+  assert.equal(JSON.parse(await read(file)).adapters['codex-acp'].args[0],await realpath(entry));
 });

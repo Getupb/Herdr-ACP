@@ -179,10 +179,6 @@ impl ClientShellState {
             return;
         }
         self.open_settings_overlay();
-        if self.config.acp_profile && self.active_endpoint_id.is_local() {
-            self.select_settings_section(ClientSettingsSection::AcpLanguage, outcome);
-            return;
-        }
         self.persist_onboarding_completion();
         self.open_connection_cli(outcome);
     }
@@ -461,6 +457,7 @@ impl ClientShellState {
 
     pub(super) fn insert_overlay_text(&mut self, text: &str) -> bool {
         if self.insert_appearance_text(text)
+            || self.insert_communication_text(text)
             || self.insert_acp_settings_text(text)
             || self.insert_worktree_overlay_text(text)
         {

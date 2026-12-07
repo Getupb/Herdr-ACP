@@ -28,8 +28,11 @@ __pycache__/
 **/.wrangler/
 
 # Local ACP accounts, adapter installations and downloaded runtimes
-/.local-herdr-config/
+/.local-herdr-*/
 /.local-adapters/
 /.local-runtime-*/
 /herdr-v*-windows.zip
 /debug.log
+/.env
+/.env.local
+/.env.*.local

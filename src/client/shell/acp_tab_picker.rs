@@ -38,42 +38,34 @@ fn valid_adapter_id(id: &str) -> bool {
 }
 
 fn tab_choices(snapshot: NativeAcpSettings) -> Vec<AcpTabChoice> {
-    let mut ids: Vec<_> = snapshot
-        .adapters
+    let mut seen = std::collections::HashSet::new();
+    let mut choices: Vec<_> = snapshot
+        .providers
         .into_iter()
-        .filter(|id| valid_adapter_id(id))
-        .collect();
-    ids.sort_unstable();
-    ids.dedup();
-    if let Some(main) = snapshot.adapter.as_deref() {
-        if let Some(index) = ids.iter().position(|id| id == main) {
-            ids.rotate_left(index);
-            ids[1..].sort_unstable();
-        }
-    }
-    let mut choices: Vec<_> = ids
-        .into_iter()
-        .map(|id| {
-            let label = snapshot
-                .providers
-                .iter()
-                .find(|row| row.id == id)
-                .map(|row| {
-                    row.name
-                        .chars()
-                        .filter(|ch| {
-                            !ch.is_control()
-                                && !matches!(*ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-                        })
-                        .take(60)
-                        .collect::<String>()
+        .filter(|row| {
+            row.cli_state == "installed"
+                && row.login_state == "logged-in"
+                && valid_adapter_id(&row.id)
+                && seen.insert(row.id.clone())
+        })
+        .map(|row| {
+            let label: String = row
+                .name
+                .chars()
+                .filter(|ch| {
+                    !ch.is_control()
+                        && !matches!(*ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
                 })
-                .filter(|name| !name.trim().is_empty())
-                .unwrap_or_else(|| id.clone());
+                .take(60)
+                .collect();
             AcpTabChoice {
-                is_main: snapshot.adapter.as_deref() == Some(id.as_str()),
-                adapter: Some(id),
-                label,
+                is_main: snapshot.adapter.as_deref() == Some(row.id.as_str()),
+                label: if label.trim().is_empty() {
+                    row.id.clone()
+                } else {
+                    label
+                },
+                adapter: Some(row.id),
             }
         })
         .collect();
@@ -112,7 +104,7 @@ impl ClientShellState {
                 None,
                 Some(format!(
                     "{} {error}",
-                    tr("Could not load ACP agents:", "无法读取 ACP 智能体："),
+                    tr("Could not load signed-in CLIs:", "无法读取 ACP 智能体："),
                 )),
             ),
         };
@@ -140,11 +132,9 @@ impl ClientShellState {
         let result = match loading.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => Err(tr(
-                "The ACP catalog helper stopped.",
-                "ACP 列表读取程序已停止。",
-            )
-            .into()),
+            Err(TryRecvError::Disconnected) => {
+                Err(tr("The CLI list helper stopped.", "ACP 列表读取程序已停止。").into())
+            }
         };
         picker.loading = None;
         match result {
@@ -288,11 +278,25 @@ mod tests {
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
-            providers: vec![NativeAcpProvider {
-                id: "codex-acp".into(),
-                name: "Codex".into(),
+            providers: [
+                ("codex-acp", "Codex", "installed", "logged-in"),
+                ("doubao", "Doubao", "installed", "logged-in"),
+                ("agy", "Antigravity", "installed", "logged-in"),
+                ("codex-acp", "Duplicate", "installed", "logged-in"),
+                ("unsigned", "Unsigned", "installed", "unknown"),
+                ("old", "Old", "installed", "logged-out"),
+                ("missing", "Missing", "missing", "logged-in"),
+                ("bad id", "Bad", "installed", "logged-in"),
+            ]
+            .into_iter()
+            .map(|(id, name, cli, login)| NativeAcpProvider {
+                id: id.into(),
+                name: name.into(),
+                cli_state: cli.into(),
+                login_state: login.into(),
                 ..NativeAcpProvider::default()
-            }],
+            })
+            .collect(),
             ..NativeAcpSettings::default()
         }
     }
@@ -322,12 +326,57 @@ mod tests {
     #[test]
     fn picker_defaults_to_main_dedupes_and_keeps_plain_shell() {
         let choices = tab_choices(fixture());
-        assert_eq!(choices.len(), 3);
+        assert_eq!(choices.len(), 4);
         assert_eq!(choices[0].adapter.as_deref(), Some("doubao"));
         assert!(choices[0].is_main);
-        assert_eq!(choices[1].label, "Codex");
-        assert_eq!(choices[1].adapter.as_deref(), Some("codex-acp"));
-        assert!(choices[2].adapter.is_none());
+        assert_eq!(choices[1].label, "Antigravity");
+        assert_eq!(choices[1].adapter.as_deref(), Some("agy"));
+        assert_eq!(choices[2].adapter.as_deref(), Some("codex-acp"));
+        assert!(choices[3].adapter.is_none());
+    }
+
+    #[test]
+    fn new_tab_picker_uses_opaque_borderless_cards_in_dark_and_light_themes() {
+        for palette in [
+            crate::app::state::Palette::terminal_dark(),
+            crate::app::state::Palette::terminal_light(),
+        ] {
+            let state = picker_shell();
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 80, 25));
+            for cell in &mut buffer.content {
+                cell.set_symbol("x").set_style(
+                    ratatui::style::Style::default()
+                        .add_modifier(ratatui::style::Modifier::REVERSED),
+                );
+            }
+            let rendered = super::super::render::render_client_overlay(
+                &mut buffer,
+                state.overlay.as_ref().unwrap(),
+                state.snapshot.as_deref().unwrap(),
+                &state.endpoints,
+                &state.active_endpoint_id,
+                &state.config.keybinds,
+                &palette,
+            )
+            .unwrap();
+            let expected = crate::ui::chrome_modal_palette(&palette);
+            assert_eq!(rendered.acp_tab_rows.len(), 4);
+            assert!(!rendered.cancel.is_empty());
+            let area = rendered.area;
+            for y in area.y..area.bottom() {
+                for x in area.x..area.right() {
+                    if x == area.x || x == area.right() - 1 || y == area.y || y == area.bottom() - 1
+                    {
+                        let cell = &buffer[(x, y)];
+                        assert_eq!(cell.symbol(), " ");
+                        assert_eq!(cell.bg, expected.panel_bg);
+                        assert!(cell.modifier.is_empty());
+                    }
+                }
+            }
+            let selected = rendered.acp_tab_rows[0].0;
+            assert_eq!(buffer[(selected.x, selected.y)].bg, palette.accent);
+        }
     }
 
     #[test]
@@ -345,7 +394,7 @@ mod tests {
         )
         .unwrap();
         state.hits.acp_tab_rows = rendered.acp_tab_rows;
-        let codex = state.hits.acp_tab_rows[1].0;
+        let codex = state.hits.acp_tab_rows[2].0;
         let mut outcome = ClientShellInput::default();
         assert!(state.route_acp_tab_picker_mouse(
             MouseEvent {
@@ -374,7 +423,7 @@ mod tests {
     fn plain_shell_bypasses_picker_and_escape_opens_nothing() {
         let mut state = picker_shell();
         let mut outcome = ClientShellInput::default();
-        state.choose_acp_tab(2, &mut outcome);
+        state.choose_acp_tab(3, &mut outcome);
         assert!(state.overlay.is_none());
         let [ClientShellAction::Endpoint { request, .. }] = outcome.actions.as_slice() else {
             panic!("plain choice must request a normal terminal tab");

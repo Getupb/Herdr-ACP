@@ -140,6 +140,8 @@ impl ClientShellState {
                 &mut buffer,
                 area,
                 pane,
+                local_snapshot
+                    .and_then(|s| Some((s.boot_id.as_str(), s.focused_workspace_id.as_deref()?))),
                 &self.config.palette,
                 &mut self.hits,
             );
@@ -297,6 +299,12 @@ impl ClientShellState {
                 &mut buffer,
                 area,
                 current,
+                current.and_then(|_| {
+                    Some((
+                        snapshot.boot_id.as_str(),
+                        snapshot.focused_workspace_id.as_deref()?,
+                    ))
+                }),
                 &self.config.palette,
                 &mut self.hits,
             );
@@ -643,24 +651,25 @@ impl ClientShellState {
             {
                 occlusion.start_popup(geometry.outer);
                 let mut composed = frame.to_ratatui_buffer()?;
-                let block = ratatui::widgets::Block::default()
-                    .borders(ratatui::widgets::Borders::ALL)
-                    .border_style(ratatui::style::Style::default().fg(self.config.palette.accent))
-                    .title(popup.title.clone())
-                    .style(ratatui::style::Style::default().bg(self.config.palette.panel_bg));
-                ratatui::widgets::Widget::render(
-                    ratatui::widgets::Clear,
-                    geometry.outer,
-                    &mut composed,
+                let card = crate::ui::chrome_modal_palette(&self.config.palette);
+                let _ = crate::ui::chrome_card(&mut composed, geometry.outer, card.panel_bg);
+                composed.set_stringn(
+                    geometry.outer.x + 1,
+                    geometry.outer.y,
+                    &popup.title,
+                    usize::from(geometry.outer.width.saturating_sub(2)),
+                    ratatui::style::Style::default()
+                        .fg(card.text)
+                        .bg(card.panel_bg)
+                        .add_modifier(ratatui::style::Modifier::BOLD),
                 );
-                ratatui::widgets::Widget::render(block, geometry.outer, &mut composed);
                 frame.replace_from_ratatui_buffer_preserving_effects(&composed, None);
                 blit_pane_surface(&mut frame, &popup.frame, geometry.inner);
                 self.config
                     .appearance
                     .paint_pane(&mut frame, geometry.inner, &self.config.palette);
                 if self.config.appearance.wallpaper.is_none() {
-                    tint_default_pane_cells(&mut frame, geometry.inner, &self.config.palette);
+                    tint_default_pane_cells(&mut frame, geometry.inner, &card);
                 }
                 self.hits.popup = Some(PaneHit {
                     rect: geometry.outer,
