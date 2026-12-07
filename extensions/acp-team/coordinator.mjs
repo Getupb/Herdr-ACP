@@ -121,12 +121,17 @@ export class Coordinator {
   async run(adapterId,text){
     if(typeof text!=='string'||!text.trim())throw Error('请先输入任务。');
     await this.connect(adapterId);
-    const round={deadline:Date.now()+240000,remaining:16,notes:0,activeJobs:new Map(),reserved:new Set(),busy:new Set(),log:[],closed:false};
-    this.round=round;
-    try{
+    return this.withRound(async round=>{
       const result=await this.invoke(this.lead.id,text,{instruction:leaderGuide,timeout:240000},round);
       return {...result,delegations:round.log};
-    }finally{
+    });
+  }
+  async withRound(operation){
+    if(this.round)throw Error('A team task is running');
+    const round={deadline:Date.now()+240000,remaining:16,notes:0,activeJobs:new Map(),reserved:new Set(),busy:new Set(),log:[],closed:false};
+    this.round=round;
+    try{return await operation(round);}
+    finally{
       round.closed=true;
       this.lastDispatches=round.log.map(({from,target,status,session})=>({from,target,status,...(session?{session}:{})}));
       for(const id of round.busy)if(this.team.members.has(id))this.team.close(id);

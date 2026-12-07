@@ -50,13 +50,13 @@ A **CLI** is the command-line tool you install, sign in to and run. **ACP** (Age
 
 ## 5. Start a task, add tabs and find outputs
 
-- Use **Open** in the workspace header to choose a local folder, or **New** to create a workspace. Type a task directly in `main`. The lead can start connected, available agents, delegate work and collect results. Members can also message one another. There is no need to wire them together manually. Simple tasks may be handled by the lead alone; ask for specific collaborators if you want them involved.
-- Click **+** on the tab bar and choose an agent or a plain terminal. The new tab uses its own agent without changing the default for `main`. Click **[Model]** at the left edge of the input line to change any model and reasoning options exposed by the current adapter. Use the activity list on the left to jump to the corresponding tab.
+- Use **Open** to choose a folder or **New** to create a workspace. The `main` tab runs the installed interactive CLI for the selected lead. When Codex is the lead, it can delegate to connected ACP workers in the background and report back in the same CLI.
+- Click **+** and choose an agent with an installed CLI or a plain terminal. The new tab does not change the default lead. Use the CLI's native controls, such as `/model` in Codex. Turn-by-turn output collection is not yet available in native CLI tabs.
 - **Outputs** on the right are grouped by conversation turn. Clicking a local item reveals its location rather than running the file. Use **Download** next to eligible cloud outputs. The right sidebar can be collapsed.
 
 Try: **Ask Codex to review this project’s startup flow, ask another connected agent to check it independently, then summarize where they disagree.** Model calls may count toward the corresponding vendor account’s usage limits.
 
-![Figure 5: A separate agent tab alongside main, with its own Model control](screenshots/02-agent-tab.png)
+![Figure 5: Earlier ACP console layout, shown for reference](screenshots/02-agent-tab.png)
 
 ## 6. Change the theme
 

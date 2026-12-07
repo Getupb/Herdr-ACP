@@ -7,10 +7,10 @@ platforms = ["windows", "linux", "macos"]
 
 [[panes]]
 id = "console"
-title = "ACP Team Console"
+title = "Agent CLI Terminal"
 placement = "tab"
 # The native tab can start in an arbitrary workspace, not only in the plugin directory.
-command = ["node", "-e", "const script = require('node:path').join(process.env.HERDR_PLUGIN_ROOT, 'cli.mjs'); process.argv.splice(1, 0, script, '--cwd', process.cwd()); import(require('node:url').pathToFileURL(script).href)"]
+command = ["node", "-e", "const script = require('node:path').join(process.env.HERDR_PLUGIN_ROOT, 'agent-terminal.mjs'); import(require('node:url').pathToFileURL(script).href).then(module => module.main()).catch(error => { console.error(error.message); process.exitCode = 1 })"]
 
 [[panes]]
 id = "login"
@@ -20,6 +20,6 @@ command = ["node", "-e", "const script = require('node:path').join(process.env.H
 
 [[actions]]
 id = "open-console"
-title = "Open ACP Team Console"
+title = "Open Main Agent Terminal"
 contexts = ["workspace"]
 command = ["node", "open.mjs"]

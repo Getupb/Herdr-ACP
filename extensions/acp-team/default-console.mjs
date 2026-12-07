@@ -2,7 +2,7 @@ import {realpath,stat} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {probeTabControls,validPane,validTab,validWorkspace} from './tab-controls.mjs';
 
-export const DEFAULT_PANE_TITLE='ACP Team Console';
+export const DEFAULT_PANE_TITLE='Agent CLI Terminal';
 const PLUGIN_ID='local.acp-team';
 const ENTRYPOINT='console';
 const TAB_NAME='main';
