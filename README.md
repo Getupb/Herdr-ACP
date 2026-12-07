@@ -38,10 +38,10 @@ Herdr ACP 在此基础上加入了多智能体通信。主智能体可以按需�
 
 ## 安装
 
-[v0.0.1](https://github.com/Getupb/herdr-acp/releases/tag/v0.0.1) 提供源码，暂不提供预编译安装包。在 Windows 安装 Git、Node.js、Python 3、`just`、Rust（工具链见 `rust-toolchain.toml`）、MSVC 构建工具与 Zig 0.16.0，并将所需命令加入 PATH。然后在 PowerShell 运行：
+[v0.1.0](https://github.com/Getupb/herdr-acp/releases/tag/v0.1.0) 提供源码，暂不提供预编译安装包。在 Windows 安装 Git、Node.js、Python 3、`just`、Rust（工具链见 `rust-toolchain.toml`）、MSVC 构建工具与 Zig 0.16.0，并将所需命令加入 PATH。然后在 PowerShell 运行：
 
 ```powershell
-git clone --branch v0.0.1 --depth 1 https://github.com/Getupb/herdr-acp.git
+git clone --branch v0.1.0 --depth 1 https://github.com/Getupb/herdr-acp.git
 cd herdr-acp
 just build
 ```
