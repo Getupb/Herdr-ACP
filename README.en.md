@@ -38,10 +38,10 @@ The workspace remains flexible: users can change themes and configure CLI and AC
 
 ## Install
 
-[v0.0.1](https://github.com/Getupb/herdr-acp/releases/tag/v0.0.1) is a source release, not a prebuilt installer. On Windows, install Git, Node.js, Python 3, `just`, Rust (see `rust-toolchain.toml`), MSVC build tools and Zig 0.16.0. Put the required commands on your PATH, then run in PowerShell:
+[v0.1.0](https://github.com/Getupb/herdr-acp/releases/tag/v0.1.0) is a source release, not a prebuilt installer. On Windows, install Git, Node.js, Python 3, `just`, Rust (see `rust-toolchain.toml`), MSVC build tools and Zig 0.16.0. Put the required commands on your PATH, then run in PowerShell:
 
 ```powershell
-git clone --branch v0.0.1 --depth 1 https://github.com/Getupb/herdr-acp.git
+git clone --branch v0.1.0 --depth 1 https://github.com/Getupb/herdr-acp.git
 cd herdr-acp
 just build
 ```
