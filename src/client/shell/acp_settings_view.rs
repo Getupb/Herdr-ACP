@@ -1,6 +1,10 @@
 //! Native settings view for ACP registration and the separate CLI inventory.
 use super::*;
-use crate::client::shell::settings::{connection_rows, integration_needs_install};
+#[cfg(test)]
+use crate::client::shell::settings::integration_needs_install;
+use crate::client::shell::settings::{
+    acp_is_ready, cli_status, connection_actions_for_row, connection_rows,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 type ActionHits = Vec<(Rect, AcpUiAction)>;
@@ -147,6 +151,59 @@ fn compact_footer(available: Rect, controls: &[Control]) -> Option<Vec<Control>>
     fits_footer(available, &tight).then_some(tight)
 }
 
+/// Pack actions from the right edge. The final row shares space with Esc;
+/// additional rows use the full panel width and stay below the instructions.
+fn bottom_controls(
+    area: Rect,
+    footer: Rect,
+    controls: Vec<Control>,
+    top: u16,
+) -> Vec<(Rect, Control)> {
+    let has_footer = footer.height == 1 && footer.y >= area.bottom();
+    let mut y = if has_footer {
+        footer.y
+    } else {
+        area.bottom().saturating_sub(1)
+    };
+    let mut x = if has_footer {
+        footer.right()
+    } else {
+        area.right()
+    };
+    let fitted = if has_footer {
+        compact_footer(footer, &controls)
+    } else {
+        None
+    };
+    let on_one_row = fitted.is_some();
+    let controls = fitted.unwrap_or(controls);
+    let mut result = Vec::with_capacity(controls.len());
+    for mut item in controls.into_iter().rev() {
+        if !on_one_row {
+            item.0 = item.0.trim();
+        }
+        let width = display_width(item.0).min(area.width);
+        if width == 0 {
+            continue;
+        }
+        if x.saturating_sub(area.x) < width {
+            if y <= top {
+                break;
+            }
+            y = y.saturating_sub(1);
+            x = area.right();
+        }
+        if y < top {
+            break;
+        }
+        let start = x.saturating_sub(width);
+        result.push((Rect::new(start, y, width, 1), item));
+        x = start.saturating_sub(1).max(area.x);
+    }
+    result.reverse();
+    result
+}
+
 fn actions(
     buffer: &mut Buffer,
     controls: Vec<(Rect, Control)>,
@@ -163,6 +220,9 @@ fn status_acp(
     compact: bool,
     palette: &Palette,
 ) -> (&'static str, ratatui::style::Color) {
+    if !acp_is_ready(provider) {
+        return (tr("Not connected", "未接入"), palette.overlay1);
+    }
     let source = match provider.acp_source.as_str() {
         "" => match provider.acp_kind.as_str() {
             "native-recipe" => "native",
@@ -180,8 +240,8 @@ fn status_acp(
         ("manual", true) => tr("Manual", "手动"),
         ("saved", false) => tr("Configured ACP", "已配置 ACP"),
         ("saved", true) => tr("Set", "已配置"),
-        (_, false) => return (tr("Not connected", "未接入"), palette.overlay1),
-        (_, true) => return (tr("None", "未接入"), palette.overlay1),
+        (_, false) => tr("Connected", "已接入"),
+        (_, true) => tr("Set", "已接入"),
     };
     (label, palette.accent)
 }
@@ -191,6 +251,8 @@ fn status_login(state: &str, palette: &Palette) -> (&'static str, ratatui::style
         "logged-in" => (tr("Signed in", "已登录"), palette.green),
         "logged-out" => (tr("Not signed in", "未登录"), palette.yellow),
         "missing" => (tr("Not installed", "未安装"), palette.overlay1),
+        "installed" => (tr("Installed", "已安装"), palette.overlay1),
+        "unknown" => (tr("Unconfirmed", "待确认"), palette.overlay1),
         _ => ("", palette.overlay1),
     }
 }
@@ -260,7 +322,7 @@ pub(super) fn render_pages(
         ],
     );
     let height = pages.last().map_or(0, |(rect, _)| rect.y - area.y + 1);
-    if settings.acp_manage.busy.is_none() {
+    if !settings.acp_manage.blocking() {
         actions(buffer, pages, palette, hits);
     } else {
         for (rect, (label, _, active)) in pages {
@@ -292,7 +354,14 @@ pub(super) fn render(
         return view;
     }
     if manage.confirm.is_some() {
-        render_confirm(buffer, area, settings, palette, &mut view);
+        let height = render_pages(buffer, area, settings, palette, &mut view.actions);
+        let body = Rect::new(
+            area.x,
+            area.y + height,
+            area.width,
+            area.height.saturating_sub(height),
+        );
+        render_confirm(buffer, body, settings, palette, footer, &mut view);
         return view;
     }
 
@@ -320,19 +389,7 @@ pub(super) fn render(
                     .map_or(id, |item| item.name.as_str())
             })
             .unwrap_or(tr("None", "未设置"));
-        let overview = if manage.setup && acp_page {
-            tr(
-                "3. Connect ACP, then select Set main.",
-                "3. 接入 ACP 或适配器，再选择「设为主智能体」。",
-            )
-            .to_owned()
-        } else if manage.setup {
-            tr(
-                "2. Sign in to your CLI, then select 1 ACP.",
-                "2. 登录要用作主智能体的 CLI，然后选择「1 ACP」。",
-            )
-            .to_owned()
-        } else if acp_page {
+        let overview = if acp_page {
             format!("{} {lead}", tr("Main agent:", "主智能体："))
         } else {
             tr("CLI sign-in status", "CLI 登录状态").to_owned()
@@ -346,126 +403,106 @@ pub(super) fn render(
         y = y.saturating_add(1);
     }
 
-    let mut controls = Vec::new();
-    if !busy && !mini {
-        if selected_provider.is_some_and(|provider| provider.doc.is_some()) {
-            controls.push((
-                tr(" U Instructions ", " U 使用说明 "),
-                AcpUiAction::Docs,
-                false,
-            ));
-        }
-        if !acp_page
-            && !manage.remote_hooks
-            && selected_provider.is_some_and(|p| p.can_login && p.login_state == "logged-in")
-        {
-            controls.push((
-                tr(" O Sign out ", " O 退出登录 "),
-                AcpUiAction::Logout,
-                false,
-            ));
-        } else if !manage.remote_hooks
-            && selected_provider
-                .is_some_and(|provider| provider.can_login && provider.login_state != "logged-in")
-        {
-            controls.push((tr(" S Sign in ", " S 登录 "), AcpUiAction::Login, false));
-        }
-        if acp_page {
-            if let Some(provider) = selected_provider {
-                let ready = matches!(provider.acp_state.as_str(), "configured" | "verified");
-                if provider.can_create && !ready {
-                    controls.push((
-                        tr(" C Create ACP ", " C 一键创建 ACP "),
-                        AcpUiAction::Create,
-                        true,
-                    ));
-                }
-                if ready
-                    && (manage.setup
-                        || settings.acp.adapter.as_deref() != Some(provider.id.as_str()))
-                {
-                    controls.push((
-                        tr(" Enter Set main ", " Enter 设为主智能体 "),
-                        AcpUiAction::SetLead,
-                        true,
-                    ));
-                }
-                if !manage.remote_hooks && provider.cli_state == "installed" && !ready {
-                    controls.push((
-                        tr(" G Agent-assisted ", " G 智能体协助 "),
-                        AcpUiAction::Assist,
+    let controls = if !busy && !mini {
+        selected_provider.map_or_else(Vec::new, |provider| {
+            connection_actions_for_row(settings, provider)
+                .into_iter()
+                .filter_map(|action| {
+                    Some((
+                        match action {
+                            AcpUiAction::Docs => tr(" U Instructions ", " U 使用说明 "),
+                            AcpUiAction::SetLead => tr(" Enter Set main ", " Enter 设为主智能体 "),
+                            AcpUiAction::Assist if provider.can_create => {
+                                tr(" G Connect ", " G 接入 ")
+                            }
+                            AcpUiAction::Assist
+                                if settings
+                                    .acp
+                                    .adapter
+                                    .as_ref()
+                                    .is_some_and(|id| settings.acp.adapters.contains(id)) =>
+                            {
+                                tr(" G Ask main agent ", " G 请主智能体协助 ")
+                            }
+                            AcpUiAction::Assist => tr(" G Add manually ", " G 手动接入 "),
+                            AcpUiAction::Logout => tr(" O Sign out ", " O 退出登录 "),
+                            AcpUiAction::Login => tr(" S Sign in ", " S 登录 "),
+                            AcpUiAction::Download
+                                if provider.download_mode.as_deref() == Some("npm") =>
+                            {
+                                tr(" D Install ", " D 安装 ")
+                            }
+                            AcpUiAction::Download => tr(" D Official site ", " D 官网 "),
+                            _ => return None,
+                        },
+                        action,
                         false,
-                    ));
-                }
-            }
-            controls.push((
-                tr(" A Add manually ", " A 手动添加 "),
-                AcpUiAction::Manual,
-                false,
-            ));
-        } else if let Some(provider) = selected_provider {
-            if !manage.remote_hooks && provider.download.is_some() {
-                let label = if provider.cli_state == "missing"
-                    && provider.download_mode.as_deref() == Some("npm")
-                {
-                    tr(" D Install CLI ", " D 一键安装 ")
-                } else {
-                    tr(" D Official download ", " D 官方下载 ")
-                };
-                controls.push((label, AcpUiAction::Download, true));
-            }
-        }
-        if !acp_page && !settings.installing_integrations {
-            if let Some(hook) = selected
-                .and_then(|row| row.integration)
-                .filter(|hook| integration_needs_install(hook))
-            {
-                let title = if hook.state == crate::api::schema::IntegrationState::Outdated {
-                    tr(" H Update hooks ", " H 更新集成 ")
-                } else {
-                    tr(" H Install hooks ", " H 安装集成 ")
-                };
-                controls.push((title, AcpUiAction::InstallHook, true));
-            }
-        }
-        controls.push(if acp_page {
-            (tr(" R Scan ACP ", " R 扫描 ACP "), AcpUiAction::Scan, false)
-        } else {
-            (
-                tr(" R Scan CLI ", " R 扫描CLI "),
-                AcpUiAction::Refresh,
-                false,
-            )
-        });
-    }
-    let footer_controls = compact_footer(footer, &controls);
-    let buttons_in_footer = footer_controls.is_some();
-    let max_button_rows = area.bottom().saturating_sub(y + 2).min(3);
-    let planned = if let Some(footer_controls) = footer_controls {
-        flow(footer, footer_controls)
+                    ))
+                })
+                .collect::<Vec<_>>()
+        })
     } else {
-        flow(Rect::new(area.x, 0, area.width, max_button_rows), controls)
+        Vec::new()
     };
-    // Buttons sharing the Esc row do not reduce the space available for list or details.
-    let button_height = if buttons_in_footer {
-        0
+    let planned = bottom_controls(area, footer, controls, y.saturating_add(1));
+    let footer_present = footer.height == 1 && footer.y >= area.bottom();
+    let first_action_y = planned.first().map_or(footer.y, |(rect, _)| rect.y);
+    let hint_y = if footer_present {
+        let hint = first_action_y.saturating_sub(1);
+        (hint >= y).then_some(hint)
     } else {
-        planned.last().map_or(0, |(rect, _)| rect.y + 1)
+        None
+    };
+    let body_bottom = if let Some(hint) = hint_y {
+        area.bottom().min(hint)
+    } else {
+        area.bottom()
+            .min(planned.first().map_or(area.bottom(), |(rect, _)| rect.y))
     };
 
+    let login_waiting = !acp_page
+        && manage.busy.as_ref().is_some_and(|pending| {
+            pending.action == AcpUiAction::Login
+                && pending.login_provider.as_deref()
+                    == selected_provider.map(|provider| provider.id.as_str())
+        });
+    let login_notice = if acp_page {
+        None
+    } else if login_waiting {
+        Some(tr("Please wait", "请稍候"))
+    } else {
+        manage.login_notice.as_ref().and_then(|(id, message)| {
+            (selected_provider.map(|provider| &provider.id) == Some(id)).then_some(message.as_str())
+        })
+    };
     let mut details_lines = Vec::new();
     if details {
         if let Some(provider) = selected_provider {
-            if !acp_page
-                && provider.cli_state == "installed"
-                && !matches!(provider.login_state.as_str(), "logged-in" | "logged-out")
-            {
+            if let Some(notice) = login_notice {
+                details_lines.push((notice.into(), palette.accent));
+            }
+            if let Some(check) = provider.model_check.as_ref().filter(|_| !acp_page) {
+                let summary = match (check.outcome.as_str(), check.stage.as_str()) {
+                    ("passed", _) => tr("replied", "已回复"),
+                    ("queued", "queue-reported") => tr("model reported a queue", "测试时模型排队"),
+                    ("timeout", "process-started") => {
+                        tr("no session event before timeout", "超时前未收到会话初始化")
+                    }
+                    ("timeout" | "model-timeout", _) => tr("timed out", "响应超时"),
+                    ("unauthenticated", _) => tr("CLI requested sign-in", "CLI 要求登录"),
+                    ("network", _) => tr("network error", "网络错误"),
+                    ("region", _) => tr("region restricted", "地区受限制"),
+                    ("quota", _) => tr("quota unavailable", "账户额度不足"),
+                    ("unsupported", _) => tr("unsupported", "不支持测试"),
+                    _ => tr("no verified reply", "未收到有效回复"),
+                };
                 details_lines.push((
-                    tr(
-                        "No sign-in evidence from this CLI.",
-                        "此 CLI 未提供可识别的登录状态。",
-                    )
-                    .into(),
+                    format!(
+                        "{} {} ({:.1}s)",
+                        tr("Last model check:", "上次模型响应："),
+                        summary,
+                        f32::from(check.elapsed_ms.min(10000)) / 1000.0
+                    ),
                     palette.overlay1,
                 ));
             }
@@ -477,12 +514,18 @@ pub(super) fn render(
             }
         }
     }
-    let message = if busy {
-        Some(tr("Working…", "处理中…"))
+    let message = if login_notice.is_some() {
+        if details {
+            None
+        } else {
+            login_notice
+        }
+    } else if busy {
+        Some(tr("Working", "处理中"))
     } else if !acp_page && settings.installing_integrations {
-        Some(tr("Installing Herdr hooks…", "正在安装 Herdr 集成…"))
+        Some(tr("Installing Herdr hooks", "正在安装 Herdr 集成"))
     } else if !acp_page && settings.loading_integrations {
-        Some(tr("Refreshing Herdr hooks…", "正在刷新 Herdr 集成…"))
+        Some(tr("Refreshing Herdr hooks", "正在刷新 Herdr 集成"))
     } else {
         settings.acp_message.as_deref().or_else(|| {
             if acp_page {
@@ -495,13 +538,12 @@ pub(super) fn render(
     let message_rows = if mini {
         0
     } else {
-        area.bottom().saturating_sub(y + button_height + 2).min(2)
+        body_bottom.saturating_sub(y + 2).min(2)
     };
     let message_lines = wrap_lines(message.unwrap_or(""), area.width, message_rows);
     let message_height = message_lines.len() as u16;
-    let detail_budget = area
-        .bottom()
-        .saturating_sub(y.saturating_add(button_height + message_height + 2))
+    let detail_budget = body_bottom
+        .saturating_sub(y.saturating_add(message_height + 2))
         .min(4);
     let mut wrapped_details = Vec::new();
     for (value, color) in details_lines {
@@ -512,8 +554,8 @@ pub(super) fn render(
                 .map(|s| (s, color)),
         );
     }
-    let reserved = button_height + message_height + wrapped_details.len() as u16;
-    let list_height = area.bottom().saturating_sub(y).saturating_sub(reserved);
+    let reserved = message_height + wrapped_details.len() as u16;
+    let list_height = body_bottom.saturating_sub(y).saturating_sub(reserved);
     let available = usize::from(list_height);
     let scroll = settings
         .selected
@@ -524,18 +566,15 @@ pub(super) fn render(
             buffer,
             line(area, y),
             if acp_page {
-                tr(
-                    " No detected local CLI. Press R to scan.",
-                    " 未检测到本机 CLI。按 R 扫描。",
-                )
+                tr(" No detected local CLI.", " 未检测到本机 CLI。")
             } else {
-                tr(" No entries. Press R to refresh.", " 没有条目。按 R 刷新。")
+                tr(" No CLI entries.", " 没有 CLI 条目。")
             },
             style(palette, palette.overlay1),
         );
     }
     let compact = area.width < 36;
-    let standard_login_width = ["logged-in", "logged-out", "missing"]
+    let standard_login_width = ["logged-in", "logged-out", "missing", "installed", "unknown"]
         .iter()
         .map(|state| display_width(status_login(state, palette).0))
         .max()
@@ -557,16 +596,21 @@ pub(super) fn render(
             ("", palette.overlay1)
         };
         let badge = if lead && acp_page && !compact {
-            format!("{} · {status} ", tr("Main", "主"))
+            format!("{} | {status} ", tr("Main", "主"))
         } else {
             format!("{status} ")
         };
         let sty = choice_style(selected, palette);
         buffer.set_style(row, sty);
-        let login_state = if acp_page {
-            &provider.login_state
-        } else {
-            super::settings::cli_status(provider).0
+        let login_state = match (
+            acp_page,
+            cli_status(provider).0,
+            provider.login_state.as_str(),
+        ) {
+            (true, "missing", _) => "",
+            (true, "installed", "logged-out") => "logged-out",
+            (true, "installed", _) => "unknown",
+            (_, state, _) => state,
         };
         let (mut login, login_color) = status_login(login_state, palette);
         if compact && !crate::i18n::is_zh() {
@@ -574,6 +618,8 @@ pub(super) fn render(
                 "logged-in" => "In",
                 "logged-out" => "Out",
                 "missing" => "Absent",
+                "installed" => "Local",
+                "unknown" => "Check",
                 _ => "",
             };
         }
@@ -648,10 +694,18 @@ pub(super) fn render(
         );
         y += 1;
     }
-    for (mut rect, (label, action, _)) in planned {
-        if !buttons_in_footer {
-            rect.y += y;
-        }
+    if let Some(hint_y) = hint_y.filter(|_| !busy) {
+        text(
+            buffer,
+            Rect::new(area.x, hint_y, area.width, 1),
+            tr(
+                " Up/Down Select | 1/2 Connection pages | Tab Settings section",
+                " Up/Down 选择 | 1/2 切换连接分页 | Tab 切换设置选项卡",
+            ),
+            style(palette, palette.overlay1),
+        );
+    }
+    for (rect, (label, action, _)) in planned {
         context_action(
             buffer,
             rect,
@@ -747,7 +801,7 @@ fn render_edit(
     if let Some(message) = settings
         .acp_message
         .as_deref()
-        .or_else(|| busy.then(|| tr("Working…", "处理中…")))
+        .or_else(|| busy.then(|| tr("Working", "处理中")))
     {
         text(
             buffer,
@@ -787,6 +841,7 @@ fn render_confirm(
     area: Rect,
     settings: &ClientSettingsOverlay,
     palette: &Palette,
+    footer: Rect,
     view: &mut AcpView,
 ) {
     let busy = settings.acp_manage.busy.is_some();
@@ -794,7 +849,11 @@ fn render_confirm(
     let rows = connection_rows(settings);
     let provider = rows.get(settings.selected).map(|row| row.provider.as_ref());
     let name = provider.map_or("", |p| p.name.as_str());
-    let target = proposal.map_or(name, |p| p.id.as_str());
+    let target = proposal.map_or(name, |p| {
+        provider
+            .filter(|row| row.id == p.id)
+            .map_or(p.id.as_str(), |row| row.name.as_str())
+    });
     let download = provider.and_then(|p| p.download.as_deref()).unwrap_or("");
     let npm = provider
         .is_some_and(|p| p.cli_state == "missing" && p.download_mode.as_deref() == Some("npm"));
@@ -834,17 +893,39 @@ fn render_confirm(
                     .unwrap_or_else(|| id.to_owned())
             };
             let subject = proposal.map_or_else(|| name.to_owned(), |p| display_name(&p.id));
+            let built_in = proposal.is_some_and(|p| p.args.is_empty());
             let lead = proposal.and_then(|p| p.args.first()).map_or_else(
-                || tr("not configured", "未配置").to_owned(),
+                || tr("built-in recipe", "内置方案").to_owned(),
                 |id| display_name(id),
             );
             (
-                tr(" Ask the main agent for help?", " 请求主智能体协助？"),
+                if built_in {
+                    tr(
+                        " Review the built-in ACP setup?",
+                        " 查看内置 ACP 接入方案？",
+                    )
+                } else {
+                    tr(" Ask the main agent for help?", " 请求主智能体协助？")
+                },
                 format!(
-                    "{} {subject}  ·  {} {lead}\n{}",
-                    tr("Target:", "目标："), tr("Main agent:", "主智能体："),
-                    tr("Read-only official lookup and ACP proposal only. No changes or installation.",
-                       "只查阅官方资料并提出 ACP 接入方案，不修改配置或安装。"),
+                    "{} {subject}  |  {} {lead}\n{}",
+                    tr("Target:", "目标："),
+                    if built_in {
+                        tr("Source:", "来源：")
+                    } else {
+                        tr("Main agent:", "主智能体：")
+                    },
+                    if built_in {
+                        tr(
+                            "Review only. No package is installed or configured yet.",
+                            "仅审阅方案；这一步不安装或更改配置。",
+                        )
+                    } else {
+                        tr(
+                            "Read-only official lookup and ACP proposal only. No changes or installation.",
+                            "只查询官方资料并给出方案；这一步不安装或更改配置。",
+                        )
+                    },
                 ),
                 tr(" Enter Request ", " Enter 请求 "),
             )
@@ -854,7 +935,7 @@ fn render_confirm(
                 " Install the provider’s CLI package?",
                 " 安装该智能体的 CLI 软件包？",
             ),
-            format!("{name} · {download}"),
+            format!("{name} | {download}"),
             tr(" Enter Install ", " Enter 安装 "),
         ),
         Some(AcpUiAction::Download) => (
@@ -862,16 +943,38 @@ fn render_confirm(
                 " Open the provider’s official download page?",
                 " 打开该智能体的官方下载页？",
             ),
-            format!("{name} · {download}"),
+            format!("{name} | {download}"),
             tr(" Enter Open ", " Enter 打开 "),
         ),
-        Some(AcpUiAction::Create) => (
-            tr(" Configure this ACP adapter?", " 配置此 ACP 适配器？"),
-            format!(
-                "{target} · {}{}",
+        Some(AcpUiAction::SetLead) if proposal.is_some_and(|p| p.action == "create-lead") => {
+            let planned = proposal.expect("checked create-lead proposal");
+            (
                 tr(
-                    "This adds the adapter to your Herdr settings.",
-                    "此操作会将适配器加入 Herdr 设置。"
+                    " Connect ACP and set it as the main agent?",
+                    " 接入 ACP 并设为主智能体？",
+                ),
+                format!(
+                    "{target}\n{} {}",
+                    planned.command,
+                    serde_json::to_string(&planned.args).unwrap_or_default()
+                ),
+                tr(" Enter Confirm ", " Enter 确认 "),
+            )
+        }
+        Some(AcpUiAction::Create) => (
+            if provider.is_some_and(|row| row.acp_source == "native") {
+                tr(" Connect native ACP?", " 接入原生 ACP？")
+            } else {
+                tr(
+                    " Connect using this local ACP adapter?",
+                    " 使用此本机适配器接入 ACP？",
+                )
+            },
+            format!(
+                "{target} | {}{}",
+                tr(
+                    "Herdr will validate this entry before saving it. Nothing is downloaded.",
+                    "Herdr 会先验证入口，再保存配置，不下载软件。"
                 ),
                 proposal
                     .filter(|p| !p.command.is_empty())
@@ -881,15 +984,12 @@ fn render_confirm(
                         serde_json::to_string(&p.args).unwrap_or_default()
                     ))
             ),
-            tr(" Enter Create ", " Enter 创建 "),
+            tr(" Enter Connect ", " Enter 确认接入 "),
         ),
         Some(AcpUiAction::InstallWrapper) => (
-            tr(
-                " Install the official ACP adapter?",
-                " 安装官方 ACP 适配器？",
-            ),
+            tr(" Install the ACP adapter?", " 安装 ACP 适配器？"),
             format!(
-                "{target} · {}",
+                "{target} | {}",
                 tr(
                     "This installs an additional package for ACP support.",
                     "此操作将安装 ACP 所需的额外软件包。"
@@ -908,7 +1008,10 @@ fn render_confirm(
     );
     let url_y = area.y + title_rows;
     let expanded = settings.acp_manage.confirm == Some(AcpUiAction::Assist)
-        || settings.acp_manage.confirm == Some(AcpUiAction::Create) && proposal.is_some();
+        || matches!(
+            settings.acp_manage.confirm,
+            Some(AcpUiAction::Create | AcpUiAction::SetLead)
+        ) && proposal.is_some();
     let url_rows = area
         .bottom()
         .saturating_sub(url_y + 2)
@@ -919,25 +1022,78 @@ fn render_confirm(
         &body,
         style(palette, palette.overlay1),
     );
-    if busy {
+    let extra_pick = cfg!(windows)
+        && !settings.acp_manage.remote_hooks
+        && matches!(
+            settings.acp_manage.confirm,
+            Some(AcpUiAction::Create | AcpUiAction::InstallWrapper)
+        )
+        && proposal
+            .is_some_and(|entry| matches!(entry.id.as_str(), "codex-acp" | "claude-acp" | "pi"));
+    if extra_pick {
+        let note = if busy {
+            Some(tr("Checking selected location...", "正在查询所选位置……"))
+        } else {
+            settings.acp_message.as_deref()
+        };
+        if let Some(note) = note {
+            draw_wrapped(
+                buffer,
+                Rect::new(
+                    area.x,
+                    url_y + url_rows,
+                    area.width,
+                    area.bottom().saturating_sub(url_y + url_rows).min(2),
+                ),
+                note,
+                style(palette, palette.accent),
+            );
+        }
+    }
+    if busy || footer.is_empty() {
         return;
     }
-    let y = url_y + url_rows;
-    let confirmation = Rect::new(area.x, y, area.width, area.bottom().saturating_sub(y));
-    actions(
-        buffer,
-        flow(
-            confirmation,
-            vec![
-                (accept, AcpUiAction::Accept, true),
-                (
-                    tr(" Esc Cancel ", " Esc 取消 "),
-                    AcpUiAction::CancelEdit,
-                    false,
-                ),
-            ],
+    let cancel = tr(" Esc Cancel ", " Esc 取消 ");
+    let cancel_width = display_width(cancel).min(footer.width);
+    let cancel_rect = Rect::new(footer.right() - cancel_width, footer.y, cancel_width, 1);
+    let mut controls = Vec::new();
+    if extra_pick {
+        controls.push((
+            tr(" F Scan folder ", " F 扫描目录 "),
+            AcpUiAction::PickAdapterDirectory,
+            false,
+        ));
+    }
+    controls.push((accept, AcpUiAction::Accept, false));
+    let planned = bottom_controls(
+        area,
+        Rect::new(
+            footer.x,
+            footer.y,
+            footer.width.saturating_sub(cancel_width + 1),
+            1,
         ),
+        controls,
+        url_y + url_rows,
+    );
+    for (rect, (label, action, _)) in planned {
+        context_action(
+            buffer,
+            rect,
+            label,
+            action,
+            palette,
+            palette.accent,
+            &mut view.actions,
+        );
+    }
+    context_action(
+        buffer,
+        cancel_rect,
+        cancel,
+        AcpUiAction::CancelEdit,
         palette,
+        palette.accent,
         &mut view.actions,
     );
 }
@@ -951,6 +1107,7 @@ mod tests {
             section: ClientSettingsSection::Connections,
             selected: 0,
             appearance_editor: Default::default(),
+            communication: Default::default(),
             appearance: Default::default(),
             original_theme_name: String::new(),
             original_palette: Palette::terminal_dark(),
@@ -994,6 +1151,7 @@ mod tests {
                 ..Default::default()
             },
             acp_message: None,
+            language_save: None,
             acp_manage: AcpManage::default(),
         }
     }
@@ -1002,6 +1160,100 @@ mod tests {
         (buffer.area.x..buffer.area.right())
             .map(|x| buffer[(x, y)].symbol())
             .collect()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn adapter_install_review_offers_reuse_before_the_install_action() {
+        let mut settings = inventory();
+        settings.acp_manage.confirm = Some(AcpUiAction::InstallWrapper);
+        settings.acp_manage.proposal = Some(NativeAcpProposal {
+            id: "claude-acp".into(),
+            action: "install-wrapper".into(),
+            command: String::new(),
+            args: vec![],
+            selection: None,
+        });
+        let area = Rect::new(0, 0, 80, 20);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 80, 21));
+        let view = render(
+            &mut buffer,
+            area,
+            &settings,
+            &Palette::terminal_dark(),
+            Rect::new(0, 20, 80, 1),
+        );
+        let hits = view
+            .actions
+            .iter()
+            .map(|(_, action)| *action)
+            .collect::<Vec<_>>();
+        assert!(hits.contains(&AcpUiAction::PickAdapterDirectory));
+        assert!(hits.contains(&AcpUiAction::Accept));
+        assert!(hits.contains(&AcpUiAction::CancelEdit));
+    }
+
+    #[test]
+    fn login_has_one_inline_notice_for_the_selected_cli() {
+        let area = Rect::new(0, 0, 92, 17);
+        let mut settings = inventory();
+        settings.acp_manage.page = AcpPage::Cli;
+        settings.selected = 1;
+        settings.acp.providers[0].cli_path = Some("C:/fixture/qodercn.cmd".into());
+        let probe = |settings: &ClientSettingsOverlay| {
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 92, 18));
+            render(
+                &mut buffer,
+                area,
+                settings,
+                &Palette::terminal_dark(),
+                Rect::new(0, 17, 78, 1),
+            );
+            (0..18)
+                .map(|y| rendered_row(&buffer, y))
+                .collect::<Vec<_>>()
+        };
+        assert!(probe(&settings)
+            .iter()
+            .any(|line| line.contains("qodercn.cmd")));
+        let (_sender, result) = std::sync::mpsc::channel();
+        settings.acp_manage.busy = Some(AcpPending {
+            action: AcpUiAction::Login,
+            login_provider: Some("installed-no-acp".into()),
+            login_deadline: None,
+            result,
+        });
+        let rows = probe(&settings);
+        let waiting = rows
+            .iter()
+            .position(|line| line.contains("Please wait"))
+            .unwrap_or_else(|| panic!("missing waiting notice in {rows:?}"));
+        assert!(rows[waiting + 1].contains("qodercn.cmd"));
+        assert_eq!(
+            rows.iter()
+                .filter(|line| line.contains("Please wait"))
+                .count(),
+            1
+        );
+        assert!(!rows
+            .iter()
+            .any(|line| line.contains("could not be verified")));
+        settings.acp_manage.busy = None;
+        for notice in ["Signed in successfully", "Opening"] {
+            settings.acp_manage.login_notice = Some(("installed-no-acp".into(), notice.into()));
+            let rows = probe(&settings);
+            let line = rows
+                .iter()
+                .position(|line| line.contains(notice))
+                .unwrap_or_else(|| panic!("missing {notice} in {rows:?}"));
+            assert!(rows[line + 1].contains("qodercn.cmd"));
+            assert_eq!(rows.iter().filter(|line| line.contains(notice)).count(), 1);
+            assert!(!rows
+                .iter()
+                .any(|line| line.contains("could not be verified")));
+        }
+        settings.selected = 0;
+        assert!(!probe(&settings).iter().any(|line| line.contains("Opening")));
     }
 
     #[test]
@@ -1022,13 +1274,13 @@ mod tests {
         );
         let main = rendered_row(&buffer, result.choices[0].0.y);
         assert!(main.contains("Boubao"));
-        assert!(main.contains("Main · Native ACP"));
+        assert!(main.contains("Main | Native ACP"));
         assert!(main.contains("Signed in"));
         assert!(!main.contains("Verified"));
         assert!(result
             .actions
             .iter()
-            .any(|(_, action)| *action == AcpUiAction::Create));
+            .any(|(_, action)| *action == AcpUiAction::Assist));
         assert!(!result
             .actions
             .iter()
@@ -1053,34 +1305,119 @@ mod tests {
     }
 
     #[test]
-    fn connections_offer_login_and_refresh_only_for_vetted_eligible_cli() {
+    fn connections_show_exactly_the_selected_row_actions_and_esc() {
+        use super::super::settings::connection_actions;
+        use AcpUiAction::{Assist, Docs, Download, Login, Logout, SetLead};
         let area = Rect::new(0, 0, 95, 18);
-        let mut settings = inventory();
-        settings.acp.providers[1].can_login = true;
-        settings.acp_manage.page = AcpPage::Cli;
-        settings.selected = 0;
-        let mut buffer = Buffer::empty(area);
         let palette = Palette::terminal_dark();
-        let result = render(&mut buffer, area, &settings, &palette, Rect::default());
-        assert!(result
-            .actions
-            .iter()
-            .any(|(_, action)| *action == AcpUiAction::Logout));
-        assert!(result
-            .actions
-            .iter()
-            .any(|(_, action)| *action == AcpUiAction::Refresh));
-        assert!((area.y..area.bottom()).any(|y| rendered_row(&buffer, y).contains("Scan CLI")));
-        assert!(result
-            .actions
-            .iter()
-            .any(|(_, action)| *action == AcpUiAction::AcpPage));
-        settings.selected = 2;
-        let result = render(&mut buffer, area, &settings, &palette, Rect::default());
-        assert!(!result
-            .actions
-            .iter()
-            .any(|(_, action)| *action == AcpUiAction::Login));
+        let mut settings = inventory();
+        settings.acp.providers.truncate(1);
+        let provider = &mut settings.acp.providers[0];
+        provider.doc = None; // Instructions also use the helper's official fallback.
+        type Case = (
+            AcpPage,
+            &'static str,
+            &'static str,
+            bool,
+            bool,
+            &'static [AcpUiAction],
+        );
+        let cases: &[Case] = &[
+            (
+                AcpPage::Acp,
+                "configured",
+                "logged-in",
+                false,
+                true,
+                &[Docs, SetLead],
+            ),
+            (AcpPage::Acp, "verified", "logged-in", true, true, &[Docs]),
+            (AcpPage::Acp, "configured", "unknown", false, true, &[Docs]),
+            (AcpPage::Acp, "verified", "logged-out", true, true, &[Docs]),
+            (
+                AcpPage::Acp,
+                "detected",
+                "logged-in",
+                false,
+                true,
+                &[Docs, SetLead, Assist],
+            ),
+            (
+                AcpPage::Acp,
+                "broken",
+                "logged-in",
+                true,
+                true,
+                &[Docs, SetLead, Assist],
+            ),
+            (
+                AcpPage::Acp,
+                "none",
+                "unknown",
+                false,
+                true,
+                &[Docs, Assist],
+            ),
+            (
+                AcpPage::Acp,
+                "detected",
+                "logged-out",
+                false,
+                true,
+                &[Docs, Assist],
+            ),
+            (
+                AcpPage::Cli,
+                "configured",
+                "logged-in",
+                false,
+                true,
+                &[Docs, Logout],
+            ),
+            (
+                AcpPage::Cli,
+                "none",
+                "logged-out",
+                false,
+                true,
+                &[Docs, Login],
+            ),
+            (AcpPage::Cli, "none", "unknown", false, true, &[Docs, Login]),
+            (
+                AcpPage::Cli,
+                "none",
+                "logged-out",
+                false,
+                false,
+                &[Docs, Download],
+            ),
+        ];
+        for &(page, acp_state, login, lead, installed, expected) in cases {
+            settings.acp_manage.page = page;
+            let provider = &mut settings.acp.providers[0];
+            provider.acp_state = acp_state.into();
+            provider.login_state = login.into();
+            provider.cli_state = if installed { "installed" } else { "missing" }.into();
+            settings.acp.adapter = lead.then(|| provider.id.clone());
+            assert_eq!(connection_actions(&settings), expected);
+            let mut buffer = Buffer::empty(area);
+            let rendered =
+                super::super::render_settings_overlay(&mut buffer, &settings, false, &palette)
+                    .expect("connections Settings");
+            assert_eq!(
+                rendered
+                    .acp_actions
+                    .iter()
+                    .filter_map(|(_, action)| (!matches!(
+                        *action,
+                        AcpUiAction::AcpPage | AcpUiAction::CliPage
+                    ))
+                    .then_some(*action))
+                    .collect::<Vec<_>>(),
+                expected,
+            );
+            assert!(!rendered.cancel.is_empty(), "Esc close must stay available");
+        }
     }
 
     #[test]
@@ -1128,7 +1465,8 @@ mod tests {
         assert!(result
             .actions
             .iter()
-            .any(|(_, action)| *action == AcpUiAction::InstallHook));
+            .any(|(_, action)| *action == AcpUiAction::Logout));
+        assert!((area.y..area.bottom()).all(|y| !rendered_row(&buffer, y).contains("Update hooks")));
         assert!(!result
             .actions
             .iter()
@@ -1299,6 +1637,7 @@ mod tests {
     fn acp_source_takes_priority_over_legacy_saved_status() {
         let palette = Palette::terminal_dark();
         let mut provider = NativeAcpProvider {
+            acp_state: "configured".into(),
             acp_kind: "saved".into(),
             acp_source: "adapter".into(),
             ..Default::default()
@@ -1309,6 +1648,9 @@ mod tests {
         provider.acp_source.clear();
         assert_eq!(status_acp(&provider, false, &palette).0, "Configured ACP");
         provider.acp_source = "none".into();
+        assert_eq!(status_acp(&provider, false, &palette).0, "Connected");
+        provider.acp_state = "detected".into();
+        provider.acp_source = "native".into();
         assert_eq!(status_acp(&provider, false, &palette).0, "Not connected");
     }
 
@@ -1320,28 +1662,77 @@ mod tests {
         let logged_out = status_login("logged-out", &palette).0;
         let unknown = status_login("unknown", &palette).0;
         crate::i18n::set_language("en");
-        assert_eq!((logged_in, logged_out, unknown), ("已登录", "未登录", ""));
+        assert_eq!(
+            (logged_in, logged_out, unknown),
+            ("已登录", "未登录", "待确认")
+        );
     }
 
     #[test]
-    fn confirmation_exposes_only_accept_or_cancel() {
-        let area = Rect::new(0, 0, 76, 18);
+    fn connect_and_set_lead_confirmation_exposes_the_actual_launch_plan() {
+        let screen = Rect::new(0, 0, 76, 18);
+        let area = Rect::new(0, 0, 76, 17);
+        let mut settings = inventory();
+        settings.acp_manage.confirm = Some(AcpUiAction::SetLead);
+        settings.acp_manage.proposal = Some(NativeAcpProposal {
+            id: "fixture".into(),
+            action: "create-lead".into(),
+            command: "trusted-adapter.exe".into(),
+            args: vec!["--acp".into()],
+            selection: None,
+        });
+        let mut buffer = Buffer::empty(screen);
+        let view = render(
+            &mut buffer,
+            area,
+            &settings,
+            &Palette::terminal_dark(),
+            Rect::new(0, 17, 76, 1),
+        );
+        let text = (area.y..area.bottom())
+            .map(|y| rendered_row(&buffer, y))
+            .collect::<String>();
+        assert!(text.contains("Connect ACP and set it as the main agent"));
+        assert!(text.contains(r#"trusted-adapter.exe ["--acp"]"#));
+        assert_eq!(
+            view.actions
+                .iter()
+                .filter_map(|(rect, action)| (rect.y == 17).then_some(*action))
+                .collect::<Vec<_>>(),
+            [AcpUiAction::Accept, AcpUiAction::CancelEdit]
+        );
+    }
+
+    #[test]
+    fn confirmation_has_only_two_footer_actions_and_keeps_page_tabs() {
+        let screen = Rect::new(0, 0, 76, 18);
+        let area = Rect::new(0, 0, 76, 17);
         let mut settings = inventory();
         settings.acp_manage.confirm = Some(AcpUiAction::Create);
-        let mut buffer = Buffer::empty(area);
+        let mut buffer = Buffer::empty(screen);
         let result = render(
             &mut buffer,
             area,
             &settings,
             &Palette::terminal_dark(),
-            Rect::default(),
+            Rect::new(0, 17, 76, 1),
         );
         assert!(result.choices.is_empty());
         assert_eq!(
             result
                 .actions
                 .iter()
+                .filter(|(rect, _)| rect.y < 17)
                 .map(|(_, action)| *action)
+                .collect::<Vec<_>>(),
+            [AcpUiAction::AcpPage, AcpUiAction::CliPage]
+        );
+        assert!((0..17).all(|y| !rendered_row(&buffer, y).contains("Esc Cancel")));
+        assert_eq!(
+            result
+                .actions
+                .iter()
+                .filter_map(|(rect, action)| (rect.y == 17).then_some(*action))
                 .collect::<Vec<_>>(),
             [AcpUiAction::Accept, AcpUiAction::CancelEdit]
         );
@@ -1426,12 +1817,15 @@ mod tests {
     fn localized_footer_compacts_before_falling_back() {
         let controls = [
             (" U 使用说明 ", AcpUiAction::Docs, false),
-            (" S 登录 ", AcpUiAction::Login, false),
-            (" C 一键创建 ACP ", AcpUiAction::Create, true),
-            (" A 新建ACP ", AcpUiAction::Manual, false),
-            (" R 扫描 ACP ", AcpUiAction::Scan, false),
+            (" Enter 设为主智能体 ", AcpUiAction::SetLead, true),
+            (" G 智能体协助 ", AcpUiAction::Assist, false),
         ];
-        let span = Rect::new(4, 18, 62, 1);
+        let natural = controls
+            .iter()
+            .map(|item| display_width(item.0))
+            .sum::<u16>()
+            + 2;
+        let span = Rect::new(4, 18, natural - 2, 1);
         assert!(!fits_footer(span, &controls));
         let positioned = flow(span, compact_footer(span, &controls).unwrap());
         assert_eq!(positioned.len(), controls.len());
@@ -1482,20 +1876,14 @@ mod tests {
             .find(|provider| provider.id == "installed-no-acp")
             .unwrap();
         selected.doc = Some("https://example.invalid/help".into());
-        selected.can_login = true;
+        selected.login_state = "logged-in".into();
         settings.selected = connection_rows(&settings)
             .iter()
             .position(|row| row.provider.id == "installed-no-acp")
             .unwrap();
         let mut buffer = Buffer::empty(screen);
         let wide = render(&mut buffer, area, &settings, &palette, footer);
-        let expected = [
-            AcpUiAction::Docs,
-            AcpUiAction::Login,
-            AcpUiAction::Create,
-            AcpUiAction::Manual,
-            AcpUiAction::Scan,
-        ];
+        let expected = [AcpUiAction::Docs, AcpUiAction::SetLead, AcpUiAction::Assist];
         for action in expected {
             let (rect, _) = wide.actions.iter().find(|(_, hit)| *hit == action).unwrap();
             assert_eq!(
@@ -1513,12 +1901,31 @@ mod tests {
                 .iter()
                 .find(|(_, hit)| *hit == action)
                 .unwrap();
-            assert_eq!(
-                rect.intersection(area),
-                *rect,
-                "{action:?} needs an inline fallback"
-            );
+            assert!(rect.y < too_narrow.y || rect.intersection(too_narrow) == *rect);
+            assert!(rect.right() <= area.right());
         }
+        assert!(wide
+            .actions
+            .iter()
+            .all(|(_, action)| *action != AcpUiAction::Create));
+        let bottom = narrow
+            .actions
+            .iter()
+            .find(|(_, action)| *action == AcpUiAction::Assist)
+            .unwrap()
+            .0;
+        assert_eq!(
+            (bottom.y, bottom.right()),
+            (too_narrow.y, too_narrow.right())
+        );
+        let message = (area.y..too_narrow.y)
+            .find(|y| rendered_row(&buffer, *y).contains("Connection pages"))
+            .expect("instructions are visible");
+        assert!(narrow
+            .actions
+            .iter()
+            .filter(|(_, action)| expected.contains(action))
+            .all(|(rect, _)| rect.y > message));
     }
 
     #[test]

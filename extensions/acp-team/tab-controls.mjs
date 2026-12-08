@@ -4,6 +4,7 @@ import {mkdir,open,readFile,rename,unlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {local} from './terminal-preferences.mjs';
 import {lines,safe} from './team.mjs';
+import {OutputTurns} from './output-turns.mjs';
 
 const maxFrame=512*1024;
 // Match Herdr's public base-32 alphabet, not decimal counters.
@@ -91,6 +92,32 @@ export async function serveTabControls(env,handler){
        if(JSON.parse(bytes).token===token)return unlink(file);
      }).catch(()=>{});
    }
+ };
+}
+
+// Rust reads this token-bound descriptor and manifest from the focused terminal.
+// No model options server is needed for native CLIs.
+export async function serveNativeOutputs(env, root){
+ if(!env.HERDR_SOCKET_PATH||!validPane(env.HERDR_PANE_ID))return null;
+ const file=descriptor(env.HERDR_SOCKET_PATH,env.HERDR_PANE_ID),token=randomBytes(32).toString('hex');
+ const outputs=new OutputTurns(root,{outputsFile:file.replace(/\.json$/,'.outputs.json'),token});
+ const pending=file+'.'+token.slice(0,16)+'.tmp';
+ await mkdir(join(local,'tab-controls'),{recursive:true,mode:0o700});
+ try{
+   await outputs.reset();
+   const handle=await open(pending,'wx',0o600);
+   try{await handle.writeFile(JSON.stringify({token}),'utf8');}finally{await handle.close();}
+   await rename(pending,file);
+ }catch(error){
+   await outputs.close().catch(()=>{});
+   throw error;
+ }finally{await unlink(pending).catch(()=>{});}
+ return {
+   outputs,
+   async close(){
+     await outputs.close().catch(()=>{});
+     await readFile(file,'utf8').then(bytes=>{if(JSON.parse(bytes).token===token)return unlink(file);}).catch(()=>{});
+   },
  };
 }
 

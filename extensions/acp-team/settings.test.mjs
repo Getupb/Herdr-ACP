@@ -16,6 +16,7 @@ test('native Settings data backend lists ACP and persists direct language and le
  await writeFile(settings,JSON.stringify({language:'zh-CN',adapters:{'integration-fixture':fixture}}));
  const call=async(...args)=>JSON.parse((await promisify(execFile)(process.execPath,[file('native-settings.mjs'),...args],{env})).stdout);
  const initial=await call('list');
+ assert.equal(initial.adapter,null);
  assert.ok(initial.adapters.includes('integration-fixture'));
  assert.equal((await call('language','en')).language,'en');
  assert.equal((await call('adapter','integration-fixture')).adapter,'integration-fixture');
@@ -24,10 +25,13 @@ test('native Settings data backend lists ACP and persists direct language and le
  assert.equal((await call('effort','high')).effort,'high');
  const choices=await call('choices');
  assert.equal(choices.effort,'high');
- assert.deepEqual(choices.providers.find(x=>x.id==='integration-fixture'),{id:'integration-fixture',name:'integration-fixture'});
+ assert.ok(choices.adapters.includes('integration-fixture'));
+ assert.ok(!choices.providers.some(x=>x.id==='integration-fixture'),'ACP without a signed-in local CLI is not a tab choice');
  await assert.rejects(call('effort','unknown'));
  assert.equal((await call('list')).effort,'high');
  assert.equal((await call('effort','default')).effort,'default');
  await assert.rejects(call('adapter','not-an-adapter'));
  assert.equal(JSON.parse(await readFile(settings,'utf8')).adapter,'integration-fixture');
+ assert.equal((await call('unset-adapter')).adapter,null);
+ assert.equal((await call('choices')).adapter,null);
 });

@@ -1,19 +1,24 @@
 import {execFile,spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtemp,realpath,stat,rm} from 'node:fs/promises';
+import {checkCliReply,cliProbeArgs} from './cli-reply-check.mjs';
+import {mkdir,mkdtemp,open,realpath,stat,rm} from 'node:fs/promises';
 import {dirname,isAbsolute,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {promisify} from 'node:util';
-import {ACP,identifier,safe} from './team.mjs';
+import {ACP,adapter,discover,discoverSelectedAdapter,identifier,safe} from './team.mjs';
 import {cliLoginState,localCli,localProviders,offeredLoginPlan} from './local-clis.mjs';
 import {
-  catalog,catalogSources,languageOf,legacyLead,preferredLead,
-  readPreferences,resolveSpec,updatePreferences
+  catalog,catalogSources,languageOf,preferredLead,
+  previousPreferences,readPreferences,resolveSpec,settingsFile,updatePreferences
 } from './terminal-preferences.mjs';
 
 const execute=promisify(execFile);
 const providers=new Map(localProviders.map(p=>[p.id,p]));
-const loginReceiptMs=24*60*60*1000;
+const loginHistoryMs=7*24*60*60*1000;
+const manualSignInMs=30*60*1000;
+// Leave room for helper startup, validation and sending the UI response.
+const connectionsProbeBudgetMs=8000;
+const protocolGuide='https://agentclientprotocol.com/get-started/introduction';
 const cleanError=e=>safe(e?.message??e).slice(0,500);
 const tr=(p,zh,en)=>languageOf(p.language)==='en'?en:zh;
 const fullFile=async p=>{
@@ -57,17 +62,59 @@ async function probe(id,config){
     }finally{client.stop();}
   });
 }
-async function loginStamp(cli,config){
-  return createHash('sha256').update(cli.path).update(await fingerprint({command:cli.command,args:cli.prefix}))
-    .update(await fingerprint(config)).digest('hex');
+async function loginStamp(cli){
+  return createHash('sha256').update(cli.path).update(await fingerprint({command:cli.command,args:cli.prefix})).digest('hex');
 }
-async function displayLogin(prefs,id,provider,cli,config){
+async function displayLogin(prefs,previous,id,provider,cli,config,nativeStamp){
+  if(!cli)return {loginState:'unknown'};
+  const checks=prefs.loginChecks??{};
+  const receipt=Object.hasOwn(checks,id)?checks[id]:null;
+  const matches=receipt?.fingerprint===nativeStamp&&receipt?.source==='cli-reply';
   const official=await cliLoginState(provider,cli);
-  if(official!=='unknown'||!cli||!config)return official;
-  const saved=Object.hasOwn(prefs.loginChecks??{},id)?prefs.loginChecks[id]:null;
-  const age=Date.now()-Date.parse(saved?.checkedAt);
-  if(!(age>=0&&age<loginReceiptMs)||!['logged-in','logged-out'].includes(saved?.state))return 'unknown';
-  return saved.fingerprint===await loginStamp(cli,config)?saved.state:'unknown';
+  if(official!=='unknown')return {loginState:official,loginSource:'official'};
+  if(matches&&['logged-in','logged-out'].includes(receipt.state))
+    return {loginState:receipt.state,loginSource:'cli-reply',loginCheckedAt:receipt.checkedAt};
+  // Earlier previews keyed historical status to both binaries. Preserve
+  // that evidence, but never mistake it for a new native test reply.
+  const prior=previous.loginChecks??{};
+  const possible=[receipt,Object.hasOwn(prior,id)?prior[id]:null]
+    .filter(record=>{
+      const elapsed=Date.now()-Date.parse(record?.checkedAt);
+      return elapsed>=0&&elapsed<loginHistoryMs&&['logged-in','logged-out'].includes(record?.state);
+    }).sort((a,b)=>Date.parse(b.checkedAt)-Date.parse(a.checkedAt));
+  if(possible.length){
+    const native=nativeStamp;
+    const legacy=createHash('sha256').update(cli.path).update(await fingerprint({command:cli.command,args:cli.prefix}))
+      .update(config?await fingerprint(config):'no-acp').digest('hex');
+    const old=possible.find(record=>record.fingerprint===native||record.fingerprint===legacy);
+    if(old)return {loginState:'unknown',lastKnownLoginState:old.state,loginCheckedAt:old.checkedAt};
+  }
+  return {loginState:'unknown'};
+}
+
+const modelOutcomes=new Set(['passed','failed','unauthenticated','queued','timeout','model-timeout','region','quota','network','unsupported']);
+const modelStages=new Set(['not-started','process-started','session-initialized','queue-reported','model-output','result-received']);
+function savedModelCheck(prefs,id,stamp){
+  const check=prefs.modelChecks?.[id];
+  if(check?.fingerprint!==stamp||!modelOutcomes.has(check.outcome)||!modelStages.has(check.stage)
+    ||!Number.isInteger(check.elapsedMs)||check.elapsedMs<0||check.elapsedMs>10000)return null;
+  return {outcome:check.outcome,stage:check.stage,elapsedMs:check.elapsedMs};
+}
+
+const sameConfig=(left,right)=>!!left&&!!right&&left.command===right.command&&JSON.stringify(left.args)===JSON.stringify(right.args);
+async function trustedLocalConfig(id,current){
+  if(!current||!providers.has(id))return null;
+  // Compare against fresh vetted built-ins, not manual/overridden definitions.
+  const recipe=(await discover())[id];
+  if(!recipe)return null;
+  try{const trusted=await adapter(recipe);return sameConfig(current,trusted)?trusted:null;}catch{return null;}
+}
+async function retireCliReceipt(prefs,id){
+  if(!Object.hasOwn(prefs.loginChecks??{},id)||prefs.loginChecks[id]?.source!=='cli-reply')return prefs;
+  return updatePreferences(p=>{
+    const old=p.loginChecks?.[id];
+    return old?.source==='cli-reply'?{loginChecks:{...p.loginChecks,[id]:{...old,source:'historical'}}}:{};
+  });
 }
 
 async function openOfficial(url){
@@ -84,20 +131,25 @@ async function openOfficial(url){
 
 const response=async(prefs,available)=>({
   language:languageOf(prefs.language)??'zh-CN',
-  adapter:preferredLead(prefs,available,await legacyLead()),
+  adapter:preferredLead(prefs),
   adapters:[...available.keys()].sort(),effort:prefs.effort==='high'?'high':'default'
 });
 
-async function inventory(prefs,{withLogin=true,only=null}={}){
+async function inventory(prefs,{withLogin=true,only=null,loginOverride=null}={}){
   const {available,defined}=await catalogSources({prefs});
+  const previous=await previousPreferences();
   const names=new Set([...providers.keys(),...defined,...available.keys()].filter(id=>only===null||id===only));
   const npm=await npmLauncher();
   const entries=await Promise.all([...names].filter(id=>{try{identifier(id);return true;}catch{return false;}}).map(async id=>{
     const provider=providers.get(id);
     const cli=provider?await localCli(provider):null;
     const config=available.get(id);
-    const stored=Object.hasOwn(prefs.acpChecks??{},id)?prefs.acpChecks[id]:null;
-    const receipt=config&&stored?.fingerprint===await fingerprint(config)?stored:null;
+    const nativeStamp=cli?await loginStamp(cli):null;
+    const stamp=config?await fingerprint(config):null;
+    const receipt=stamp?[prefs,previous].flatMap(owner=>{
+      const checks=owner.acpChecks??{};
+      return Object.hasOwn(checks,id)?[checks[id]]:[];
+    }).find(saved=>saved?.fingerprint===stamp):null;
     const hasWrapper=!!(provider?.adapterDownload&&config);
     const configured=defined.has(id);
     const native=cli&&provider?.args!==null&&config?.command===cli.command&&
@@ -111,11 +163,12 @@ async function inventory(prefs,{withLogin=true,only=null}={}){
     return {
       id,name:provider?.name??id,cliPath:cli?.path??null,
       cliState:provider?(cli?'installed':'missing'):'unknown',
-      loginState:withLogin?await displayLogin(prefs,id,provider,cli,config):'unknown',
-      canLogin:!!offeredLoginPlan(provider,cli),
+      ...(loginOverride?.id===id?loginOverride.state:withLogin?await displayLogin(prefs,previous,id,provider,cli,config,nativeStamp):{loginState:'unknown'}),
+      modelCheck:nativeStamp?savedModelCheck(prefs,id,nativeStamp):null,
+      canLogin:!!offeredLoginPlan(provider,cli),canLogout:!!offeredLoginPlan(provider,cli,'logout'),
       acpState,acpKind,acpSource,configured,canVerify:!!config,
-      canCreate:!!(config||provider?.adapterDownload),
-      doc:provider?.doc??null,download:provider?.download??null,
+      canCreate:!configured&&!!((config&&(native||hasWrapper))||(cli&&provider?.adapterDownload)),
+      doc:provider?.doc??protocolGuide,download:provider?.download??null,
       downloadMode:provider?.download?(provider.npm&&npm?'npm':'guide'):null,
       adapterDownload:provider?.adapterDownload??null,login:provider?.login??null,
       verifiedAt:receipt?.verifiedAt??null,sessionReady:receipt?.sessionReady??null,
@@ -125,24 +178,25 @@ async function inventory(prefs,{withLogin=true,only=null}={}){
   return {...await response(prefs,available),providers:entries};
 }
 
-async function installOfficial(pkg){
+async function installVettedPackage(pkg,{allowScripts=true}={}){
   const npm=await npmLauncher();
   if(!npm)throw Error('This Node installation does not include npm; use the official installation guide');
   // pkg is a constant from this module's provider table, never user or model text.
   // Do not run a mutable vendor script downloaded directly into a shell.
   try{
     await inEmptyWorkspace(cwd=>execute(process.execPath,[npm,'install','--global',pkg,'--registry=https://registry.npmjs.org/',
-      '--no-audit','--no-fund','--fetch-retries=0','--foreground-scripts'],
+      '--no-audit','--no-fund','--fetch-retries=0',allowScripts?'--foreground-scripts':'--ignore-scripts'],
       {cwd,timeout:120000,maxBuffer:128*1024,windowsHide:true}));
   }catch(e){
     const tail=String(e.stderr??'').trim().split('\n').slice(-3).join(' ');
-    throw Error('Official package installation failed: '+cleanError(tail||e));
+    throw Error('Package installation failed: '+cleanError(tail||e));
   }
 }
-async function saveCheck(id,config,result,spec=null){
+async function saveCheck(id,config,result,spec=null,{lead=false}={}){
   const stamp=await fingerprint(config);
   await updatePreferences(p=>({
     ...(spec?{adapters:{...p.adapters,[id]:spec}}:{}),
+    ...(lead?{adapter:id}:{}),
     acpChecks:{...p.acpChecks,[id]:{...result,fingerprint:stamp}}
   }));
 }
@@ -189,16 +243,30 @@ const providerAcpDocs=new Map([
 ]);
 
 async function advise(prefs,id,expectedLead){
-  identifier(expectedLead);
   const a=await inventory(prefs,{withLogin:false}),row=a.providers.find(x=>x.id===id);
   if(!row)throw Error('No known CLI or ACP for '+id+'; use manual registration for a custom provider');
-  if(a.adapter!==expectedLead)throw Error(tr(prefs,'主智能体已变更，请重新确认。','The main agent changed. Confirm again.'));
+  if(row.configured)throw Error(tr(prefs,'该 ACP 已经配置，无需重复接入。','This ACP is already configured.'));
   const available=await catalog({prefs});
+  const config=available.get(id);
+  const provider=providers.get(id);
+  // A discovered, built-in native/wrapper launch recipe needs no model.
+  // These plans are still proposals; operator review precedes applying either.
+  if(config&&['native','adapter'].includes(row.acpSource)){
+    return {id,action:'create',source:'built-in',command:config.command,args:config.args};
+  }
+  if(!config&&row.cliState==='installed'&&provider?.adapterNpm&&provider?.adapterDownload){
+    return {id,action:'install-wrapper',source:'built-in',url:provider.adapterDownload};
+  }
+  if(expectedLead==='--local')throw Error(tr(prefs,
+    '没有可用的内置 ACP 配置。请选择主智能体或手动添加。',
+    'No built-in ACP recipe is available. Choose a main agent or add the ACP manually.'));
+  if(!expectedLead)throw Error(tr(prefs,
+    '请先在「设置 → 连接」选择主智能体，再确认请求。',
+    'Confirm the selected main agent in Settings > Connections before requesting help.'));
+  identifier(expectedLead);
+  if(a.adapter!==expectedLead)throw Error(tr(prefs,'主智能体已变更，请重新确认。','The main agent changed. Confirm again.'));
   const active=available.get(expectedLead);
   if(!active)throw Error('Set up the main agent before requesting its help');
-  const config=available.get(id);
-  if(row.configured)throw Error(tr(prefs,'该 ACP 已经配置，无需重复接入。','This ACP is already configured.'));
-  const provider=providers.get(id);
   const document=providerAcpDocs.get(id)??provider?.doc??provider?.download;
   const evidence=await officialAcpEvidence(document);
   const manual=providerAcpDocs.has(id)||evidence?.observed.includes('mentions-acp');
@@ -229,9 +297,189 @@ async function advise(prefs,id,expectedLead){
   return {id,action:recommendation.action,...(config?{command:config.command,args:config.args}:{})};
 }
 
+function loginActionPlan(prefs,provider,cli,action){
+  const plan=offeredLoginPlan(provider,cli,action);
+  if(!plan)return null;
+  const {guide,note,...loginLaunch}=plan;
+  const instruction=action!=='logout'
+    ?tr(prefs,'在原厂 CLI 内按需登录。','Sign in inside the vendor CLI if needed.')
+    :guide
+      ?tr(prefs,'在原厂 CLI 中输入 ','In the vendor CLI, type ')+guide+
+        tr(prefs,'，按提示退出登录。',' and follow its sign-out prompts.')
+      :note==='account-menu'
+        ?tr(prefs,'请在原厂 CLI 的账号设置中退出登录。','Use the account settings in the vendor CLI to sign out.')
+        :tr(prefs,'正在通过原厂 CLI 退出登录。','Signing out through the vendor CLI.');
+  return {message:instruction,loginProvider:provider.id,loginLaunch:{...loginLaunch,instruction}};
+}
+
+async function runStockProbe(provider,cli,stamp,deadline){
+  const start=performance.now();
+  let phase={stage:'not-started',queued:false,timedOut:false};
+  let outcome=await inEmptyWorkspace(dir=>checkCliReply(provider,cli,dir,deadline,value=>{phase=value;}));
+  const current=await localCli(provider);
+  const unchanged=!!current&&stamp===await loginStamp(current);
+  if(!unchanged)outcome='changed';
+  else if(outcome==='passed'&&performance.now()>=deadline)outcome='timeout';
+  const state=outcome==='passed'?'logged-in':outcome==='unauthenticated'?'logged-out':'unknown';
+  const displayedOutcome=outcome==='queued'&&!phase.queued?(phase.timedOut?'timeout':'failed'):
+    /^agy-(?:silent|no-result)$/.test(outcome)?'timeout':modelOutcomes.has(outcome)?outcome:'failed';
+  const modelCheck={outcome:displayedOutcome,stage:phase.stage,elapsedMs:Math.min(10000,Math.round(performance.now()-start))};
+  return {outcome,current,unchanged,state,modelCheck};
+}
+
+async function testBeforeSignIn(prefs,id,provider){
+  // The UI also enforces its own ten-second deadline.
+  const deadline=performance.now()+9000;
+  const cli=provider?await localCli(provider):null;
+  if(!offeredLoginPlan(provider,cli))throw Error(tr(prefs,
+    '此项没有可用的 CLI 登录入口，请查看使用说明。',
+    'There is no installed CLI sign-in entry. See the guide.'));
+  const stamp=await loginStamp(cli);
+  const official=await cliLoginState(provider,cli);
+  const {outcome,current,unchanged,state,modelCheck}=await runStockProbe(provider,cli,stamp,deadline);
+  if(unchanged)await updatePreferences(p=>({
+    modelChecks:{...p.modelChecks,[id]:{...modelCheck,fingerprint:stamp}},
+    ...(state==='unknown'||(official!=='unknown'&&official!==state)?{}:{loginChecks:{...p.loginChecks,[id]:{
+      state,fingerprint:stamp,checkedAt:new Date().toISOString(),source:'cli-reply'}}})
+  }));
+  const confirmed=unchanged&&official!=='unknown'?official:state;
+  // Keep the probe outcome internal; the native UI presents only success or
+  // opens the vendor CLI. Commands are resolved by the login pane, not here.
+  return {loginProvider:id,loginOutcome:outcome,providers:[{
+    id,cliState:current?'installed':'missing',canLogin:!!offeredLoginPlan(provider,current),
+    loginState:confirmed,modelCheck:unchanged?modelCheck:null,
+    ...(confirmed!=='unknown'?{loginSource:state===confirmed&&state!=='unknown'?'cli-reply':'official'}:{})
+  }]};
+}
+
+// A manual login pane can request one additional check, even for this same installation.
+// Ordinary inventory and the Communication page never send test prompts.
+export async function markManualSignIn(id){
+  const provider=providers.get(id);
+  if(!cliProbeArgs(id,'')||!provider)return;
+  const cli=await localCli(provider);
+  if(!cli)return;
+  const fingerprint=await loginStamp(cli);
+  await updatePreferences(p=>{
+    const receipt=p.loginChecks?.[id];
+    if(receipt?.source==='cli-reply'&&receipt.state==='logged-in'&&receipt.fingerprint===fingerprint)return {};
+    return {manualSignIns:{...p.manualSignIns,[id]:{fingerprint,at:Date.now()}}};
+  });
+}
+// A separate exclusive marker prevents two Herdr clients from sending the same
+// fallback probe. It stores no login state, raw output or credentials. The
+// fingerprint key allows a replacement installation to be checked on its own.
+async function claimAutoSignIn(id,stamp){
+  const dir=join(dirname(settingsFile),'auto-login-checks');
+  try{
+    await mkdir(dir,{recursive:true});
+    const lock=await open(join(dir,id+'-'+stamp),'wx',0o600);
+    await lock.close();
+    return true;
+  }catch{return false;}
+}
+async function inventoryOnConnections(prefs){
+  const deadline=performance.now()+connectionsProbeBudgetMs;
+  const snapshot=await inventory(prefs);
+  const seen=prefs.manualSignIns??{};
+  const manual=Object.entries(seen).sort((a,b)=>(b[1]?.at??0)-(a[1]?.at??0))[0];
+  const findManual=(id,stamp)=>{
+    const attempt=manual?.[1];
+    const age=Date.now()-attempt?.at;
+    return manual?.[0]===id&&age>=0&&age<manualSignInMs&&attempt.fingerprint===stamp;
+  };
+  const results=(await Promise.all(snapshot.providers.map(async row=>{
+    const {id}=row;
+    if(row.cliState!=='installed'||row.loginState==='logged-in'||!cliProbeArgs(id,''))return null;
+    if(row.loginState!=='unknown'&&manual?.[0]!==id)return null;
+    // Respect the same workload-identity exception as the passive Codex status check.
+    if(id==='codex-acp'&&Object.keys(process.env).some(key=>/^OPENAI_.*IDENTITY/i.test(key)))return null;
+    const provider=providers.get(id);
+    try{
+      const cli=provider&&await localCli(provider);
+      if(!offeredLoginPlan(provider,cli)||performance.now()>=deadline)return null;
+      const stamp=await loginStamp(cli);
+      const followUp=findManual(id,stamp);
+      if(row.loginState!=='unknown'&&!followUp)return null;
+      if(performance.now()>=deadline||(!await claimAutoSignIn(id,stamp)&&!followUp))return null;
+      if(performance.now()>=deadline)return null;
+      const {state,unchanged,modelCheck}=await runStockProbe(provider,cli,stamp,deadline);
+      return unchanged?{id,stamp,state,modelCheck}:null;
+    }catch{return null;}
+  }))).filter(Boolean);
+  if(results.length||manual){
+    let updated;
+    try{
+      updated=await updatePreferences(p=>{
+        const checks={...p.loginChecks},pending={...p.manualSignIns},modelChecks={...p.modelChecks};
+        if(manual&&pending[manual[0]]?.at===manual[1]?.at)delete pending[manual[0]];
+        for(const {id,stamp,state,modelCheck} of results){
+          if(JSON.stringify(modelChecks[id])===JSON.stringify(prefs.modelChecks?.[id]))
+            modelChecks[id]={...modelCheck,fingerprint:stamp};
+          // Never overwrite good login evidence with model delays or concurrent changes.
+          if(state==='unknown'||JSON.stringify(checks[id])!==JSON.stringify(prefs.loginChecks?.[id]))continue;
+          checks[id]={fingerprint:stamp,checkedAt:new Date().toISOString(),source:'cli-reply',state};
+        }
+        return {loginChecks:checks,manualSignIns:pending,modelChecks};
+      });
+    }catch{return snapshot;}
+    for(const {id,stamp} of results){
+      const row=snapshot.providers.find(r=>r.id===id);
+      row.modelCheck=savedModelCheck(updated,id,stamp);
+      const receipt=updated.loginChecks?.[id];
+      if(row?.loginSource==='official'||receipt?.fingerprint!==stamp||receipt.source!=='cli-reply'||
+         !['logged-in','logged-out'].includes(receipt.state))continue;
+      row.loginState=receipt.state;
+      row.loginSource=receipt.source;
+      row.loginCheckedAt=receipt.checkedAt;
+      delete row.lastKnownLoginState;
+    }
+  }
+  return snapshot;
+}
+
+async function chooseLead(prefs,action,id,extra){
+  if(extra.length!==(action==='accept-lead'?2:0))throw Error('Invalid main ACP selection request');
+  const snapshot=await inventory(prefs,{only:id});
+  const row=snapshot.providers[0];
+  const config=(await catalog({prefs})).get(id);
+  if(action==='set-lead'&&row?.configured&&config&&row.loginState==='logged-in'&&row.acpState!=='broken'){
+    prefs=await updatePreferences({adapter:id});
+    return {...await inventory(prefs),message:tr(prefs,'主智能体已保存。','Main agent saved.')};
+  }
+  const trusted=await trustedLocalConfig(id,config);
+  if(!row||row.loginState!=='logged-in'||!trusted)
+    throw Error(tr(prefs,
+      '需有可用的 ACP 才能设为主智能体。请先登录 CLI，或用「智能体辅助」或手动添加接入 ACP。',
+      'A working ACP is needed. Sign in to the CLI or connect ACP with Agent Assist or Add manually first.'));
+  if(row.configured)throw Error(tr(prefs,'该 ACP 配置暂不可用，请先修复。','Repair this ACP configuration before choosing it as main.'));
+  if(action==='set-lead')return {...await inventory(prefs),proposal:{id,action:'create-lead',source:'built-in',command:trusted.command,args:trusted.args},
+    message:tr(prefs,'审核接入方案后才会设为主智能体。','Review the ACP recipe before setting this agent as main.')};
+  if(extra[0]!==trusted.command||extra[1]!==JSON.stringify(trusted.args))
+    throw Error(tr(prefs,'已审核的 ACP 参数发生变化，请重新确认。','The reviewed ACP configuration changed. Confirm again.'));
+  const stamp=await fingerprint(trusted);
+  let result;
+  try{result=await probe(id,trusted);}
+  catch{return {...await inventory(prefs),error:tr(prefs,'未能接入 ACP，未更改主智能体。','ACP connection failed; the main agent is unchanged.')};}
+  if(!result.sessionReady&&!result.handshakeReady)
+    return {...await inventory(prefs),error:tr(prefs,'未能接入 ACP，未更改主智能体。','ACP connection failed; the main agent is unchanged.')};
+  const latest=await readPreferences();
+  const entries=await catalogSources({prefs:latest});
+  if(entries.defined.has(id)||!sameConfig(entries.available.get(id),trusted)||stamp!==await fingerprint(trusted))
+    throw Error(tr(prefs,'接入方案已变化，未更改主智能体。','The ACP recipe changed; the main agent is unchanged.'));
+  await saveCheck(id,trusted,result,trusted,{lead:true});
+  return {...await inventory(await readPreferences()),message:tr(prefs,'已接入 ACP 并设为主智能体。','ACP connected and set as main.')};
+}
+
 export async function manage(action,id,...extra){
   let prefs=await readPreferences();
   if(action==='inventory')return inventory(prefs);
+  if(action==='connections')return inventoryOnConnections(prefs);
+  if(action==='unset-adapter'){
+    if(id!==undefined||extra.length)throw Error('Clearing the main agent takes no arguments');
+    prefs=await updatePreferences({adapter:null});
+    return {...await inventory(prefs),message:tr(prefs,'已清除主智能体。','Main agent cleared.')};
+  }
   if(action==='scan-cli'||action==='check-login'){
     if(id)identifier(id);
     // Even when a CLI cannot report its account state, never create a
@@ -265,53 +513,77 @@ export async function manage(action,id,...extra){
   }
   identifier(id);
   const provider=providers.get(id);
+  if(action==='sign-in'){
+    if(extra.length)throw Error('Sign-in accepts only one CLI ID');
+    return testBeforeSignIn(prefs,id,provider);
+  }
+  if(action==='set-lead'||action==='accept-lead')return chooseLead(prefs,action,id,extra);
   if(action==='login-status'){
     const status=await inventory(prefs,{only:id});
     if(!status.providers.length)throw Error(tr(prefs,'未找到此 CLI 或 ACP。','This CLI or ACP was not found.'));
     return status;
   }
   if(action==='login'||action==='logout'){
-    if(extra.length!==0)throw Error(tr(prefs,'登录入口只接受 CLI ID。','The sign-in action accepts only a CLI ID.'));
-    if(!provider)throw Error(tr(prefs,'未知的 CLI 或手动添加的 ACP，请在对应 CLI 中登录。','For a custom CLI or ACP, sign in from its own CLI.'));
-    const cli=await localCli(provider);
-    if(!cli)throw Error(tr(prefs,'未检测到 CLI，请先安装。','Install the CLI before signing in.'));
+    if(extra.length)throw Error(tr(prefs,'此操作只接受 CLI ID。','This action accepts only a CLI ID.'));
+    const cli=provider?await localCli(provider):null;
+    const result=loginActionPlan(prefs,provider,cli,action);
+    if(!result)throw Error(tr(prefs,'没有可安全打开的 CLI 账号入口，请查看使用说明。','There is no supported account launch action for this entry. See its guide.'));
     if(action==='logout'){
-      const status=await inventory(prefs,{only:id});
-      if(status.providers[0]?.loginState!=='logged-in')throw Error(tr(prefs,'登录状态已变化，请刷新 CLI 清单。','Sign-in status changed. Refresh the CLI list.'));
+      await retireCliReceipt(prefs,id);
+      if(Object.hasOwn(prefs.manualSignIns??{},id))await updatePreferences(p=>{
+        const next={...p.manualSignIns};delete next[id];return {manualSignIns:next};
+      });
     }
-    const plan=offeredLoginPlan(provider,cli,action);
-    if(!plan)throw Error(tr(prefs,'此程序没有已知的 CLI 登录入口。','This executable has no known CLI sign-in entry.'));
-    const {guide,note,...loginLaunch}=plan;
-    let instruction;
-    if(action==='logout')instruction=note==='account-menu'
-      ?tr(prefs,'请在原厂 CLI 的账号设置中退出登录。','Use the account settings in the vendor CLI to sign out.')
-      :tr(prefs,'正在通过原厂 CLI 退出登录。','Signing out through the vendor CLI.');
-    else if(note==='account-menu')instruction=tr(prefs,'请在原厂 CLI 的账号设置中登录。','Use the account settings in the vendor CLI to sign in.');
-    else if(guide)instruction=tr(prefs,'在打开的 CLI 中输入 ','In the CLI, type ')+guide+
-      tr(prefs,'，并按提示完成登录。',' and follow its sign-in prompts.');
-    else if(note==='goose')instruction=tr(prefs,'在 Goose 中选择模型供应商，并按提示配置认证。','Choose the model provider in Goose and follow its authentication prompts.');
-    else if(note==='opencode')instruction=tr(prefs,'在 OpenCode 中选择模型供应商，并按提示完成登录。','Choose the model provider in OpenCode and complete its sign-in prompts.');
-    else instruction=tr(prefs,'请在原厂 CLI 或它打开的浏览器中完成登录。','Complete sign-in in the vendor CLI or the browser it opens.');
-    return {message:instruction,loginProvider:id,loginLaunch:{...loginLaunch,instruction}};
+    return result;
   }
   if(action==='docs'){
-    if(!provider?.doc)throw Error('There is no official guide for this entry');
-    await openOfficial(provider.doc);
+    if(!provider){
+      const {defined,available}=await catalogSources({prefs});
+      if(!defined.has(id)&&!available.has(id))throw Error('Unknown CLI or ACP entry');
+    }
+    await openOfficial(provider?.doc??protocolGuide);
     return {...await inventory(prefs),message:tr(prefs,'\u5df2\u6253\u5f00\u5b98\u65b9\u8bf4\u660e\u3002','Opened the official guide.')};
   }
   if(action==='download'||action==='download-guide'){
     if(!provider?.download)throw Error('There is no official download source for this entry');
     if(action==='download'&&provider.npm&&!(await localCli(provider))&&await npmLauncher()){
-      await installOfficial(provider.npm);
+      await installVettedPackage(provider.npm);
       return {...await inventory(prefs),message:tr(prefs,'\u5b98\u65b9 CLI \u5b89\u88c5\u5df2\u5b8c\u6210\uff1b\u4e0b\u65b9\u5df2\u91cd\u65b0\u626b\u63cf\u3002','Official CLI install completed; the list was rescanned.')};
     }
     await openOfficial(provider.download);
     return {...await inventory(prefs),message:tr(prefs,'\u5df2\u6253\u5f00\u5b98\u65b9\u5b89\u88c5\u9875\uff0c\u5b8c\u6210\u540e\u8bf7\u91cd\u65b0\u626b\u63cf\u3002','Opened the official installer page. Rescan after installing.')};
   }
+  if(action==='connect-plan'){
+    if(extra.length)throw Error('Connect takes only one CLI ID');
+    const proposal=await advise(prefs,id,'--local');
+    return {...await inventory(prefs),proposal};
+  }
+  if(action==='find-adapter'||action==='accept-selected'){
+    const [kind,path,command,args,fingerprintAtReview]=extra;
+    if(!provider?.adapterNpm||!['directory','file'].includes(kind)||extra.length!==(action==='find-adapter'?2:5))
+      throw Error('Invalid existing adapter request');
+    const cli=await localCli(provider);
+    if(!cli)throw Error(tr(prefs,'找不到对应的 CLI。','The corresponding CLI is not installed.'));
+    const selected=await discoverSelectedAdapter(id,path,kind);
+    if(!selected)throw Error(tr(prefs,'这里没有识别到该工具的 ACP 适配器，请换一个位置。','No matching ACP adapter was found here. Choose a different location.'));
+    const stamp=await fingerprint(selected);
+    if(action==='find-adapter')return {proposal:{id,action:'create-selected',...selected,selection:{kind,path,fingerprint:stamp}}};
+    if(command!==selected.command||args!==JSON.stringify(selected.args)||fingerprintAtReview!==stamp)
+      throw Error(tr(prefs,'适配器在确认前发生了变化，请重新选择。','The adapter changed before confirmation. Select it again.'));
+    let result;
+    try{result=await probe(id,selected);}catch(error){result={error:cleanError(error)};}
+    if(!result.sessionReady&&!result.handshakeReady)
+      return {...await inventory(prefs),error:tr(prefs,'已有适配器未通过接入检查，未保存。','The existing adapter did not pass validation and was not saved.')};
+    if(stamp!==await fingerprint(selected))throw Error('The adapter changed during validation.');
+    await saveCheck(id,selected,result,selected);
+    return {...await inventory(await readPreferences()),message:tr(prefs,'已复用本机 ACP 适配器。','Reused the existing local ACP adapter.')};
+  }
   if(action==='assistant'){
-    if(extra.length!==1)throw Error('Confirm the selected main agent before requesting assistance');
+    if(extra.length>1)throw Error('ACP setup assistance accepts at most one main agent');
     const proposal=await advise(prefs,id,extra[0]);
-    const message=proposal
+    const message=proposal?.source==='built-in'
+      ?tr(prefs,'找到内置 ACP 配置，请审核确认，尚未修改设置。','Found a built-in ACP recipe. Review it to continue; settings are unchanged.')
+      :proposal
       ?tr(prefs,'主智能体已提出方案，请先审阅；尚未修改配置。','The main agent proposed a plan for review; settings are unchanged.')
       :tr(prefs,'主智能体未找到可核实的 ACP 接入方案，未修改配置。','The main agent found no verifiable ACP integration; settings are unchanged.');
     return {...await inventory(prefs),...(proposal?{proposal}:{}),message};
@@ -341,16 +613,20 @@ export async function manage(action,id,...extra){
       spec=config;
     }
   }else if(action==='install-wrapper'){
-    if(!provider?.adapterNpm)throw Error('No official separate adapter is available for this entry');
+    if(!provider?.adapterNpm)throw Error('No vetted separate adapter is available for this entry');
     if(!available.has(id)){
       if(!await npmLauncher()){
         await openOfficial(provider.adapterDownload);
         return {...await inventory(prefs),message:tr(prefs,'\u5df2\u6253\u5f00 ACP \u9002\u914d\u5668\u5b98\u65b9\u53d1\u5e03\u9875\u3002','Opened the official ACP adapter release page.')};
       }
-      await installOfficial(provider.adapterNpm);
+      await installVettedPackage(provider.adapterNpm,{allowScripts:!provider.adapterCommunity});
       config=(await catalog({prefs})).get(id);
       if(!config)throw Error('The adapter installed, but its launcher was not detected; restart or register the path manually');
-    }else{config=available.get(id);}
+    }else{
+      config=await trustedLocalConfig(id,available.get(id));
+      if(!config)throw Error('An unreviewed local adapter was detected. Review its path before connecting.');
+      return {...await inventory(prefs),proposal:{id,action:'create',source:'built-in',...config}};
+    }
     spec=config;
   }else throw Error('Unknown settings operation');
   let result;

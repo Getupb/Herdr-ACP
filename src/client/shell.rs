@@ -15,6 +15,7 @@ mod machine_diagnostics;
 mod workspace_navigation;
 mod workspace_open;
 use workspace_navigation::{PendingWorkspaceHighlight, WorkspaceNavigationTarget};
+mod communication_settings;
 mod composition;
 mod config;
 mod context_menu;

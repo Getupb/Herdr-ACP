@@ -60,7 +60,7 @@ impl ClientShellState {
             if std::thread::Builder::new()
                 .name("herdr-open-workspace".into())
                 .spawn(move || {
-                    let _ = send.send(pick_windows_folder(&folder, title));
+                    let _ = send.send(pick_windows_path(&folder, title, true));
                 })
                 .is_ok()
             {
@@ -145,7 +145,7 @@ impl ClientShellState {
                 })
                 .max_by_key(|workspace| workspace.focused)
         });
-        if let Some(workspace) = current.filter(|_| self.routes_tabs_to_acp()) {
+        if let Some(workspace) = current.filter(|_| self.routes_workspaces_to_acp()) {
             self.queue_workspace_main(
                 workspace.workspace_id.clone(),
                 Some(folder.into()),
@@ -172,7 +172,7 @@ impl ClientShellState {
 }
 
 #[cfg(windows)]
-fn pick_windows_folder(initial: &str, title: &str) -> FolderResult {
+pub(super) fn pick_windows_path(initial: &str, title: &str, folder: bool) -> FolderResult {
     use windows::core::PCWSTR;
     use windows::Win32::{
         Foundation::HWND,
@@ -200,9 +200,14 @@ fn pick_windows_folder(initial: &str, title: &str) -> FolderResult {
             let _apartment = Apartment;
             let dialog: IFileOpenDialog =
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-            dialog.SetOptions(
-                dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT,
-            )?;
+            dialog.SetOptions({
+                let options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT;
+                if folder {
+                    options | FOS_PICKFOLDERS
+                } else {
+                    options
+                }
+            })?;
             let title: Vec<_> = title.encode_utf16().chain(std::iter::once(0)).collect();
             dialog.SetTitle(PCWSTR(title.as_ptr()))?;
             if !initial.is_empty() && !initial.contains('\0') {

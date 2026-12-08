@@ -42,7 +42,7 @@ function isConsole(result) {
 
 export async function focusOrOpenDefaultConsole(call,{
   signal,workspace,cwd,initial,settings=process.env.HERDR_ACP_TERMINAL_SETTINGS,
-  getSocketPath,probe=probeTabControls,
+  previousRoot=process.env.HERDR_ACP_PREVIOUS_ROOT,getSocketPath,probe=probeTabControls,
 }={}) {
   const filter=validWorkspace(workspace)?['--workspace',workspace]:[];
   const [listed,tabs]=await Promise.all([call('pane','list',...filter),call('tab','list',...filter)]);
@@ -76,6 +76,7 @@ export async function focusOrOpenDefaultConsole(call,{
     'plugin','pane','open','--plugin',PLUGIN_ID,'--entrypoint',ENTRYPOINT,
     '--placement','tab','--focus',...filter,'--cwd',wanted,
     ...(settings?['--env','HERDR_ACP_TERMINAL_SETTINGS='+settings]:[]),
+    ...(previousRoot?['--env','HERDR_ACP_PREVIOUS_ROOT='+previousRoot]:[]),
   );
   if(!isConsole(result)||!validTab(result.plugin_pane.pane?.tab_id))return result;
   const opened=result.plugin_pane.pane.tab_id;

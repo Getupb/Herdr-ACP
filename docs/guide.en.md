@@ -13,28 +13,27 @@ just build
 .\Start-Herdr-ACP.cmd
 ```
 
-After building, you can double-click `Start-Herdr-ACP.cmd`. It opens the native terminal UI, not a web console. Once you have configured a lead agent, Herdr ACP opens on the `main` tab. Workspaces and the activity list are on the left; Outputs is on the right. On first launch, follow the setup prompts to pick a language, sign in to a CLI, connect an ACP agent and set the lead.
+After building, you can double-click `Start-Herdr-ACP.cmd`. It opens the native terminal UI, not a web console. A fresh session opens one plain terminal. Use **+** to choose an agent or open the team console explicitly. Workspaces and the activity list are on the left; Outputs is on the right. Language and Connections are separate settings and do not open as a startup wizard.
 
 ![Figure 1: The main tab with Workspaces, the activity list and Outputs](screenshots/01-main-workspace.png)
 
 ## 2. Open Settings
 
-Click **Menu → Settings** in the lower-left corner. Switch settings tabs with `Tab` or the mouse. To change language, open **Language**, select **Simplified Chinese** or **English**, then press `Enter` to apply. Moving the selection alone does not change the language. Status icons, sounds and notifications are also in Settings.
+Click **Menu → Settings** in the lower-left corner. Switch settings tabs with `Tab` or the mouse. To change language, open **Language**, select **Simplified Chinese** or **English**, then press `Enter` to apply. Moving the selection alone does not change the language. Open Notifications and use the numbered tabs to manage agent status icons, sound alerts and popup notifications.
 
 ![Figure 2: Open Settings from the bottom-left menu](screenshots/03-settings-menu.png)
 
 ## 3. Detect, install and sign in to a CLI
 
-Open **Settings → Connections → 2 CLI**. Entries are grouped as **Signed in**, **Not signed in** and **Not installed**, in alphabetical order within each group.
+Open **Settings → Connections → 2 CLI**. Opening Connections automatically discovers installed CLIs and ACPs and checks supported sign-in status without opening sign-in tabs.
 
-| Action | How to use it |
+| CLI state | Available actions (plus Esc to close) |
 | --- | --- |
-| `R` Scan CLI | Rescans the current PATH, the user npm command directory, WinGet Links, `~/.local/bin` and known vendor locations. It does not scan entire drives or WSL. |
-| `D` Install CLI / Official download | If a CLI is missing and a supported official npm installer is available, confirm to install it. Otherwise, the action opens the vendor’s installation page. Press `R` after installing manually. |
-| `S` Sign in / `O` Sign out | When available, opens the vendor’s own terminal or browser flow. Return to Connections to refresh after signing in. Herdr ACP does not store your passwords or tokens on the vendor’s behalf. |
-| `U` Instructions | Opens the selected CLI’s documentation when a link is available. |
+| Signed in | U Instructions, O Sign out |
+| Installed | U Instructions, S Sign in |
+| Not installed | U Instructions, D Official site (opens the website) or D Install (installs the official npm package) |
 
-If a vendor does not expose a detectable sign-in signal, **Not signed in** does not prove you were signed out. Check in the vendor CLI and then refresh Connections.
+**Sign in** tests the vendor CLI directly, not its ACP adapter, for up to 10 seconds. Success marks the CLI **Signed in** without opening a tab. A confirmed sign-in requirement opens the vendor CLI; an explicit queue response, timeouts, region restrictions and quota failures are reported separately. When you return to Connections after a manual sign-in, Herdr checks the result once. In Communication, Block and Fallback list only connected, signed-in ACPs. Select replacements in the order they should be tried.
 
 ![Figure 3: The CLI page with sign-in and installation states and contextual actions](screenshots/05-cli-connections.png)
 
@@ -42,9 +41,16 @@ If a vendor does not expose a detectable sign-in signal, **Not signed in** does 
 
 A **CLI** is the command-line tool you install, sign in to and run. **ACP** (Agent Client Protocol) is how Herdr ACP talks to an agent. Some CLIs provide it natively; others need an adapter. **Signing in does not configure ACP.** A CLI without an ACP connection cannot join the team.
 
-1. Open **Settings → Connections → 1 ACP** and press `R` to scan. The list distinguishes native ACP, adapters and entries that are not connected.
-2. When available, use `C` **Create ACP** to apply a known configuration. Or press `A` **Add manually** and enter a unique ID, a trusted executable path and a JSON argument array, such as `["--acp"]` or `[]`. If `G` **Agent-assisted** is available, the lead agent can suggest an approach. Confirm to send the request, and confirm again before applying a proposal.
-3. Select a configured ACP and press `Enter` **Set main**. The `main` tab uses that default. Codex in the screenshot is an example, not a requirement.
+Open **Settings → Connections → 1 ACP**. The list is discovered automatically; no scan shortcut is needed.
+
+| ACP state | Available actions (plus Esc to close) |
+| --- | --- |
+| Connected or adapter + signed in | U Instructions, Enter Set main (unless already main) |
+| Connected or adapter + unconfirmed | U Instructions |
+| Not connected + signed in | U Instructions, Enter Set main, G Agent assist |
+| Not connected + installed | U Instructions, G Agent assist |
+
+If setting main also requires connecting a supported ACP recipe, review and confirm it before it is applied. **+** still allows you to choose an agent for a single tab without a default main.
 
 ![Figure 4: The ACP page with a lead agent, native connections, adapters and an unconnected entry](screenshots/04-acp-connections.png)
 
@@ -77,3 +83,5 @@ Here are three examples of custom backgrounds.
 ![Figure 11: Custom background 3](screenshots/11-custom-background-3.png)
 
 The screenshots use the Chinese UI. Window titles and personal paths were removed. For additional diagnostic commands, see the [ACP Team extension notes (Chinese)](../extensions/acp-team/README.zh-CN.md).
+
+[Communication settings](../extensions/acp-team/COMMUNICATION.en.md)

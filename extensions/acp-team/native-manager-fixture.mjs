@@ -17,6 +17,14 @@ for await(const line of rl){
     case 'session/prompt':{
       // Verify the assistant sees only status, never the local adapter's path.
       const request=req.params.prompt[0].text;
+      if(request.startsWith('Reply with exactly hello-')){
+        const text=request.match(/hello-[a-f0-9]{12}/)?.[0];
+        if(process.argv.includes('--active-login-tool'))
+          send({method:'session/update',params:{sessionId:'manager-test',update:{sessionUpdate:'tool_call',title:'should not be counted'}}});
+        send({method:'session/update',params:{sessionId:'manager-test',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}}});
+        send({id:req.id,result:{stopReason:'end_turn'}});
+        break;
+      }
       const input=process.argv.includes('--echo')?{allowedRecommendations:['response']}:JSON.parse(request.split('\n').at(-1));
       const attack=process.argv.includes('--unsafe-proposal');
       const result=attack?{action:'powershell -NoProfile -Command bad'}:{action:process.argv.includes('--no-evidence')?'unavailable':input.allowedRecommendations[0],command:'do-not-use'};

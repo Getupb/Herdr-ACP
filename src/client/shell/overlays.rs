@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::{chrome_card, chrome_modal_palette};
 
 mod settings_overlay;
 mod worktree_overlays;
@@ -60,6 +61,9 @@ pub(crate) fn render_client_overlay(
             }
         }
     }
+    let modal_palette = chrome_modal_palette(p);
+    let base_palette = p;
+    let p = &modal_palette;
     match o {
         ClientShellOverlay::Onboarding => render_onboarding_overlay(b, k, p),
         ClientShellOverlay::ProductAnnouncement(v) => render_product_announcement_overlay(b, v, p),
@@ -67,14 +71,19 @@ pub(crate) fn render_client_overlay(
             render_release_notes_overlay(b, v, &s.update_install_command, p)
         }
         ClientShellOverlay::Rename(v) => render_rename_overlay(b, v, p),
-        ClientShellOverlay::ConfirmClose(v) => render_confirm_close_overlay(b, v, p),
+        ClientShellOverlay::ConfirmClose(v) => {
+            render_confirm_close_overlay(b, v, p, base_palette.fill_foreground())
+        }
         ClientShellOverlay::Help(v) => render_help_overlay(b, v, k, p),
         ClientShellOverlay::Navigator(v) => {
             render_navigator_overlay(b, v, endpoints, active_endpoint_id, p)
         }
-        ClientShellOverlay::Settings(v) => {
-            settings_overlay::render_settings_overlay(b, v, s.integration_updates_available, p)
-        }
+        ClientShellOverlay::Settings(v) => settings_overlay::render_settings_overlay(
+            b,
+            v,
+            s.integration_updates_available,
+            base_palette,
+        ),
         ClientShellOverlay::AcpTabPicker(v) => render_acp_tab_picker(b, v, p),
         ClientShellOverlay::AcpTabControls(v) => render_acp_tab_controls(b, v, p),
         ClientShellOverlay::WorktreeCreate(v) => {
@@ -83,9 +92,12 @@ pub(crate) fn render_client_overlay(
         ClientShellOverlay::WorktreeOpen(v) => {
             worktree_overlays::render_worktree_open_overlay(b, v, p)
         }
-        ClientShellOverlay::WorktreeRemove(v) => {
-            worktree_overlays::render_worktree_remove_overlay(b, v, p)
-        }
+        ClientShellOverlay::WorktreeRemove(v) => worktree_overlays::render_worktree_remove_overlay(
+            b,
+            v,
+            p,
+            base_palette.fill_foreground(),
+        ),
         ClientShellOverlay::ContextMenu(_) | ClientShellOverlay::GlobalMenu(_) => None,
     }
 }
@@ -228,99 +240,6 @@ pub(crate) fn render_context_menu(
     })
 }
 
-/// Chrome menus and settings are opaque cards rather than font-drawn frames.
-pub(in crate::client::shell) fn chrome_modal_palette(base: &Palette) -> Palette {
-    use ratatui::style::Color::Rgb;
-    let mut card = base.clone();
-    if base.has_light_background() {
-        card.panel_bg = Rgb(211, 224, 244);
-        card.text = Rgb(22, 36, 58);
-        card.overlay1 = Rgb(54, 70, 96);
-        card.overlay0 = Rgb(62, 78, 103);
-        card.surface0 = Rgb(186, 203, 230);
-        card.surface1 = Rgb(177, 195, 222);
-    } else {
-        card.panel_bg = Rgb(44, 57, 81);
-        card.text = Rgb(240, 245, 254);
-        card.overlay1 = Rgb(193, 206, 229);
-        card.overlay0 = Rgb(177, 192, 218);
-        card.surface0 = Rgb(66, 83, 113);
-        card.surface1 = Rgb(76, 94, 124);
-    }
-    card
-}
-
-fn chrome_card(b: &mut Buffer, a: Rect, bg: ratatui::style::Color) -> Option<Rect> {
-    let inner = panel_inner(a)?;
-    clear_panel(b, a, bg);
-    Some(inner)
-}
-
-fn panel_inner(a: Rect) -> Option<Rect> {
-    (a.width >= 2 && a.height >= 2).then(|| Rect::new(a.x + 1, a.y + 1, a.width - 2, a.height - 2))
-}
-
-fn panel(
-    b: &mut Buffer,
-    a: Rect,
-    c: ratatui::style::Color,
-    bg: ratatui::style::Color,
-) -> Option<Rect> {
-    let inner = panel_inner(a)?;
-    clear_panel(b, a, bg);
-    let border = Style::default().fg(c).bg(bg);
-    let right = a.right() - 1;
-    let bottom = a.bottom() - 1;
-    for x in a.x..=right {
-        b[(x, a.y)]
-            .set_symbol(if x == a.x {
-                "┌"
-            } else if x == right {
-                "┐"
-            } else {
-                "─"
-            })
-            .set_style(border);
-        b[(x, bottom)]
-            .set_symbol(if x == a.x {
-                "└"
-            } else if x == right {
-                "┘"
-            } else {
-                "─"
-            })
-            .set_style(border);
-    }
-    for y in a.y + 1..bottom {
-        b[(a.x, y)].set_symbol("│").set_style(border);
-        b[(right, y)].set_symbol("│").set_style(border);
-    }
-    Some(inner)
-}
-
-fn clear_panel(b: &mut Buffer, a: Rect, bg: ratatui::style::Color) {
-    let background = Style::default().bg(bg);
-    // A covered cell must not inherit a wide-glyph skip flag, reverse video,
-    // bold, or dim from the console or sidebar it is painted on top of.
-    for y in a.y..a.bottom() {
-        if a.x > b.area.x && b[(a.x - 1, y)].symbol().width() > 1 {
-            let outside = &mut b[(a.x - 1, y)];
-            outside.set_symbol(" ");
-            outside.skip = false;
-        }
-        if a.right() < b.area.right() && b[(a.right() - 1, y)].symbol().width() > 1 {
-            let outside = &mut b[(a.right(), y)];
-            outside.set_symbol(" ");
-            outside.skip = false;
-        }
-        for x in a.x..a.right() {
-            let cell = &mut b[(x, y)];
-            cell.reset();
-            cell.set_style(background);
-        }
-    }
-}
-
 // Both cards use the complete viewport, independently of sidebar widths.
 fn settings_card_area(viewport: Rect) -> Option<Rect> {
     let width = 76.min(viewport.width.saturating_sub(4));
@@ -376,7 +295,7 @@ fn render_acp_tab_picker(
 
     let desired = picker.choices.len().saturating_add(5).clamp(7, 20) as u16;
     let outer = popup(buffer.area, 56, desired)?;
-    let inner = panel(buffer, outer, palette.accent, palette.panel_bg)?;
+    let inner = chrome_card(buffer, outer, palette.panel_bg)?;
     let title_style = Style::default()
         .fg(palette.text)
         .add_modifier(Modifier::BOLD);
@@ -390,12 +309,15 @@ fn render_acp_tab_picker(
         title_style,
     );
     let desc = if picker.loading.is_some() {
-        tr("Loading local ACP agents…", "正在读取本机 ACP 智能体…")
+        tr(
+            "Checking local CLI sign-in status...",
+            "正在读取本机 ACP 智能体…",
+        )
     } else if let Some(error) = picker.error.as_deref() {
         error
     } else if picker.choices.len() == 1 {
         tr(
-            "No usable ACP agents; configure one in Settings.",
+            "No signed-in CLI. Sign in under Settings > Connections.",
             "没有可用的 ACP 智能体，请在设置里配置。",
         )
     } else {
@@ -492,7 +414,7 @@ fn render_release_notes_overlay(
         crate::ui::RELEASE_NOTES_MODAL_SIZE.0,
         crate::ui::RELEASE_NOTES_MODAL_SIZE.1,
     )?;
-    let inner = panel(b, outer, p.accent, p.panel_bg)?;
+    let inner = chrome_card(b, outer, p.panel_bg)?;
     if inner.height < 8 || inner.width < 20 {
         return Some(OverlayRender {
             area: outer,
@@ -610,7 +532,7 @@ fn render_product_announcement_overlay(
         crate::ui::PRODUCT_ANNOUNCEMENT_MODAL_SIZE.0,
         crate::ui::PRODUCT_ANNOUNCEMENT_MODAL_SIZE.1,
     )?;
-    let inner = panel(b, outer, p.accent, p.panel_bg)?;
+    let inner = chrome_card(b, outer, p.panel_bg)?;
     if inner.height < 8 || inner.width < 20 {
         return Some(OverlayRender {
             area: outer,
@@ -731,7 +653,7 @@ fn render_onboarding_overlay(
         + display_width(crate::ui::ONBOARDING_HELP_LABEL)
         + display_width(crate::ui::onboarding_help_suffix());
     let outer = popup_with_width_cap(b.area, (hint_width + 5).max(64), 16, 3)?;
-    let inner = panel(b, outer, p.accent, p.panel_bg)?;
+    let inner = chrome_card(b, outer, p.panel_bg)?;
     if inner.height < 11 {
         return Some(OverlayRender {
             area: outer,
@@ -833,7 +755,7 @@ fn render_rename_overlay(
     p: &Palette,
 ) -> Option<OverlayRender> {
     let q = popup(b.area, 56, 7)?;
-    let i = panel(b, q, p.accent, p.panel_bg)?;
+    let i = chrome_card(b, q, p.panel_bg)?;
     put_text(
         b,
         i.x,
@@ -907,7 +829,7 @@ fn render_navigator_overlay(
         height,
     )
     .intersection(a);
-    let i = panel(b, q, p.accent, p.panel_bg)?;
+    let i = chrome_card(b, q, p.panel_bg)?;
     put_text(
         b,
         q.x + 2,
@@ -1323,8 +1245,6 @@ fn render_help_overlay(
     use ratatui::widgets::{Paragraph, Widget, Wrap};
 
     let q = settings_card_area(b.area)?;
-    let card = chrome_modal_palette(p);
-    let p = &card;
     let i = chrome_card(b, q, p.panel_bg)?;
     if i.width < 20 || i.height < 6 {
         return None;
@@ -1469,9 +1389,10 @@ fn render_confirm_close_overlay(
     b: &mut Buffer,
     c: &ClientConfirmCloseOverlay,
     p: &Palette,
+    danger_foreground: ratatui::style::Color,
 ) -> Option<OverlayRender> {
     let q = popup(b.area, 64, 6)?;
-    let i = panel(b, q, p.red, p.panel_bg)?;
+    let i = chrome_card(b, q, p.panel_bg)?;
     put_text(
         b,
         i.x,
@@ -1500,7 +1421,7 @@ fn render_confirm_close_overlay(
         *ok,
         crate::i18n::tr(" ↵ confirm ", " ↵ 确认 "),
         Style::default()
-            .fg(p.fill_foreground())
+            .fg(danger_foreground)
             .bg(p.red)
             .add_modifier(Modifier::BOLD),
     );
@@ -1549,7 +1470,7 @@ fn render_acp_tab_controls(
         .max(area.y)
         .min(area.bottom().saturating_sub(height));
     let outer = Rect::new(x, y, width, height);
-    let inner = panel(buffer, outer, palette.accent, palette.panel_bg)?;
+    let inner = chrome_card(buffer, outer, palette.panel_bg)?;
     let normal = Style::default().fg(palette.text).bg(palette.panel_bg);
     let dim = Style::default().fg(palette.overlay0).bg(palette.panel_bg);
     let active = Style::default()

@@ -4,7 +4,9 @@
 
 ## Introduction
 
-Herdr ACP is a native terminal workspace built on [Herdr](https://github.com/herdrdev/herdr). ACP lets agents team up, delegate and message one another inside the same terminal. CLI sign-in, model settings and task outputs are easy to find without switching tools. Give it a try!
+Herdr ACP is a native terminal workspace built on [Herdr](https://github.com/herdrdev/herdr). Open your agents in their own CLI tabs and use ACP to delegate work, exchange messages, and collect results without relaying them manually between terminals.
+
+Under Settings → Communication, you can block agent communication, configure fallbacks, set agent memories, and define rules. The right sidebar shows communication progress and registered outputs. Click a file to reveal it in Explorer. You can configure CLI and ACP connections manually and customize themes and backgrounds.
 
 ![Six workspace screenshots: three custom backgrounds, Terminal Light, Terminal Blue, and Strawberry](docs/screenshots/themes-carousel.gif)
 
@@ -12,7 +14,7 @@ Herdr ACP is a native terminal workspace built on [Herdr](https://github.com/her
 
 ```mermaid
 flowchart TD
-    U["User submits a task in main"] --> M["Lead agent receives the task"]
+    U["User submits a task in a team-enabled agent session"] --> M["Lead agent receives the task"]
     M --> Q{"Delegate?"}
     Q -->|No| D["Lead agent handles the task"]
     Q -->|Yes| T["Herdr team coordinator starts or reuses connected ACP sessions"]
@@ -22,7 +24,7 @@ flowchart TD
     R -.->|Deliver message| B
     A -->|Return result| S["Lead agent summarizes results and failures"]
     B -->|Return result| S
-    D --> F["Reply to the user in main"]
+    D --> F["Reply in the current session"]
     S --> F
 ```
 
@@ -51,8 +53,8 @@ just build
 After building, run `.\Start-Herdr-ACP.cmd` from the project directory, or double-click the launcher. No web service is needed.
 
 1. Open **Menu → Settings → Connections → CLI**. Scan and sign in through the vendor’s flow.
-2. Switch to **ACP**, connect supported agents and choose one with **Set main**.
-3. Return to `main` and enter your first task. Use **+** on the tab bar to talk with a specific agent in its own tab.
+2. Switch to **ACP**, connect supported agents and, optionally, choose one with **Set main**.
+3. Startup opens a plain terminal. Use **+** to choose an agent, or open the ACP Team Console explicitly from the action menu.
 
 ## Docs
 

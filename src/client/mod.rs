@@ -492,7 +492,7 @@ async fn run_client_loop(
         redraw_on_focus_gained: config.redraw_on_focus_gained,
         repaint_pending: false,
         #[cfg(windows)]
-        windows_host_workspace: None,
+        windows_host_frame: None,
         #[cfg(windows)]
         windows_indicator_preview: None,
         #[cfg(windows)]

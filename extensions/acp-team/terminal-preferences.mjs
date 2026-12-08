@@ -4,6 +4,7 @@ import {dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {adapter,discover,identifier} from './team.mjs';
 import {resolveCli} from './local-clis.mjs';
+import {previousSetupConfig} from './previous-setup.mjs';
 
 export const root=fileURLToPath(new URL('../../',import.meta.url));
 export const local=join(root,'.local-herdr-config');
@@ -15,9 +16,15 @@ export async function readObject(path,{optional=true}={}){
    return data;
  }catch(e){if(optional&&e.code==='ENOENT')return {};throw e;}
 }
-export function readPreferences(){return readObject(settingsFile);}
+export async function previousPreferences(){
+ const base=await previousSetupConfig();
+ if(!base)return {};
+ try{return await readObject(join(base,'terminal-settings.json'));}catch{return {};}
+}
+// Previous installations supply discovery and historical evidence only.
+export async function readPreferences(){return readObject(settingsFile);}
 export async function updatePreferences(update){
- const current=await readPreferences();
+ const current=await readObject(settingsFile);
  const next={...current,...(typeof update==='function'?update(current):update)};
  await mkdir(dirname(settingsFile),{recursive:true});
  const temp=settingsFile+'.'+randomUUID()+'.tmp';
@@ -31,12 +38,8 @@ export function languageOf(value){
  if(['en','en-us','english','英文'].includes(key))return 'en';
  return null;
 }
-export async function legacyLead(){
- if(process.env.HERDR_ACP_TERMINAL_SETTINGS)return null;
- try{return identifier((await readObject(join(local,'dashboard-adapters.json.lead.json'))).adapter);}catch{return null;}
-}
-export function preferredLead(prefs,configs,migrated=null){
- return prefs.adapter??migrated??['doubao','claude-acp','codex-acp',...configs.keys()].find(id=>configs.has(id))??null;
+export function preferredLead(prefs){
+ try{return identifier(prefs.adapter);}catch{return null;}
 }
 export async function resolveSpec(spec){
  if(typeof spec?.command!=='string'||!spec.command.trim()||/[\x00-\x1f]/.test(spec.command)||!Array.isArray(spec.args))throw Error('Invalid ACP command or arguments');
@@ -53,6 +56,20 @@ export async function catalogSources({prefs={},explicit=null,warn=()=>{}}={}){
      // Settings also lists saved entries whose executable no longer resolves.
      defined.add(key);
      try{all.set(identifier(key),await resolve(spec));}catch(e){warn(key,e);}
+   }
+ }
+ if(!explicit){
+   const old=await previousSetupConfig();
+   if(old){
+     for(const dir of ['herdr-dev','herdr']){
+       try{
+         const plugin=join(old,dir,'plugins','config','local.acp-team','adapters.json');
+         await combine(await readObject(plugin),adapter);
+       }catch(e){warn('previous ACP plugin settings',e);}
+     }
+     try{await combine(await readObject(join(old,'dashboard-adapters.json')),resolveSpec);}
+     catch(e){warn('previous ACP dashboard settings',e);}
+     await combine((await previousPreferences()).adapters??{},resolveSpec);
    }
  }
  await combine(await readObject(file,{optional:!explicit}),adapter);

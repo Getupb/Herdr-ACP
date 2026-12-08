@@ -419,27 +419,50 @@ pub(super) enum ClientSettingsSection {
     Toast,
     AcpLanguage,
     Connections,
+    Communication,
 }
 
 impl ClientSettingsSection {
     pub(super) const ALL: &[Self] = &[
         Self::Theme,
         Self::Indicators,
-        Self::Sound,
-        Self::Toast,
         Self::AcpLanguage,
         Self::Connections,
+        Self::Communication,
     ];
+
+    pub(super) const NOTIFICATION_PAGES: &[Self] = &[Self::Indicators, Self::Sound, Self::Toast];
+
+    pub(super) fn is_notification(self) -> bool {
+        Self::NOTIFICATION_PAGES.contains(&self)
+    }
+
+    pub(super) fn tab_section(self) -> Self {
+        if self.is_notification() {
+            Self::Indicators
+        } else {
+            self
+        }
+    }
+
+    pub(super) fn notification_label(self) -> &'static str {
+        use crate::i18n::tr;
+        match self {
+            Self::Indicators => tr("1 Agent status icons", "1 智能体状态图标"),
+            Self::Sound => tr("2 Sound alerts", "2 声音提醒"),
+            Self::Toast => tr("3 Popup notifications", "3 弹窗通知"),
+            _ => "",
+        }
+    }
 
     pub(super) fn label(self) -> &'static str {
         use crate::i18n::tr;
         match self {
             Self::Theme => tr("theme", "主题"),
-            Self::Indicators => tr("indicators", "状态图标"),
-            Self::Sound => tr("sound", "声音"),
-            Self::Toast => tr("toasts", "通知"),
+            Self::Indicators | Self::Sound | Self::Toast => tr("notifications", "通知"),
             Self::AcpLanguage => tr("language", "语言"),
             Self::Connections => tr("Connections", "连接"),
+            Self::Communication => tr("Communication", "通信"),
         }
     }
 }
@@ -449,6 +472,7 @@ pub(super) struct ClientSettingsOverlay {
     pub(super) section: ClientSettingsSection,
     pub(super) selected: usize,
     pub(super) appearance_editor: super::appearance::Editor,
+    pub(super) communication: super::communication_settings::Settings,
     pub(super) appearance: super::appearance::Appearance,
     pub(super) original_theme_name: String,
     pub(super) original_palette: Palette,
@@ -458,6 +482,7 @@ pub(super) struct ClientSettingsOverlay {
     pub(super) loading_integrations: bool,
     pub(super) installing_integrations: bool,
     pub(super) acp: NativeAcpSettings,
+    pub(super) language_save: Option<super::settings::LanguageSave>,
     pub(super) acp_message: Option<String>,
     pub(super) acp_manage: AcpManage,
 }
@@ -473,7 +498,7 @@ pub(super) struct NativeAcpSettings {
     pub(super) error: Option<String>,
     pub(super) proposal: Option<NativeAcpProposal>,
     pub(super) login_provider: Option<String>,
-    pub(super) login_launch: Option<serde_json::Value>,
+    pub(super) communication: Option<super::communication_settings::Policy>,
     pub(super) effort: Option<String>,
 }
 
@@ -488,12 +513,21 @@ pub(super) struct NativeAcpProvider {
     pub(super) acp_kind: String,
     pub(super) acp_source: String,
     pub(super) login_state: String,
+    pub(super) model_check: Option<NativeModelCheck>,
     pub(super) can_login: bool,
     pub(super) can_create: bool,
     pub(super) download_mode: Option<String>,
     pub(super) doc: Option<String>,
     pub(super) download: Option<String>,
     pub(super) error: Option<String>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct NativeModelCheck {
+    pub(super) outcome: String,
+    pub(super) stage: String,
+    pub(super) elapsed_ms: u16,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -504,6 +538,15 @@ pub(super) struct NativeAcpProposal {
     pub(super) command: String,
     #[serde(default)]
     pub(super) args: Vec<String>,
+    #[serde(default)]
+    pub(super) selection: Option<NativeAcpSelection>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub(super) struct NativeAcpSelection {
+    pub(super) kind: String,
+    pub(super) path: String,
+    pub(super) fingerprint: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -515,10 +558,9 @@ pub(super) enum AcpPage {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AcpUiAction {
+    Communication(super::communication_settings::Action),
     AcpPage,
     CliPage,
-    InstallHook,
-    Refresh,
     Login,
     Logout,
     Scan,
@@ -528,6 +570,7 @@ pub(crate) enum AcpUiAction {
     Assist,
     Download,
     InstallWrapper,
+    PickAdapterDirectory,
     Accept,
     SetLead,
     Submit,
@@ -546,15 +589,17 @@ pub(super) struct AcpEdit {
 pub(super) struct AcpPending {
     pub(super) action: AcpUiAction,
     pub(super) login_provider: Option<String>,
+    pub(super) login_deadline: Option<std::time::Instant>,
     pub(super) result: std::sync::mpsc::Receiver<Result<NativeAcpSettings, String>>,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct AcpManage {
-    pub(super) setup: bool,
     pub(super) page: AcpPage,
     pub(super) remote_hooks: bool,
     pub(super) busy: Option<AcpPending>,
+    pub(super) login_open: Option<(String, String, std::time::Instant)>,
+    pub(super) login_notice: Option<(String, String)>,
     pub(super) edit: Option<AcpEdit>,
     pub(super) confirm: Option<AcpUiAction>,
     pub(super) proposal: Option<NativeAcpProposal>,
@@ -771,6 +816,7 @@ pub(super) enum PendingEndpointKind {
     PopupCommand,
     ReloadConfig,
     IntegrationList,
+    #[cfg(test)]
     IntegrationInstall,
     PrepareWorktreeCreate {
         workspace_id: String,
@@ -1089,6 +1135,7 @@ pub(crate) struct ClientShellState {
     pub(super) popup_pending_deadline: Option<std::time::Instant>,
     pub(super) next_request_id: u64,
     pub(super) pending_requests: HashMap<String, PendingEndpointRequest>,
+    #[cfg(test)]
     pub(super) pending_integration_installs: usize,
     pub(super) pending_notifications: Vec<ClientPendingNotification>,
     pub(super) visible_notification: Option<ClientVisibleNotification>,
@@ -1139,8 +1186,20 @@ pub(super) struct WorkspaceEntry {
     pub(super) last_child: bool,
 }
 
+impl AcpManage {
+    pub(super) fn blocking(&self) -> bool {
+        self.busy
+            .as_ref()
+            .is_some_and(|pending| pending.action != AcpUiAction::Scan)
+    }
+}
+
 impl ClientShellState {
     pub(crate) fn new(mut config: ClientShellConfig) -> Self {
+        // ACP starts at the normal terminal; connection and language are optional settings.
+        if config.acp_profile {
+            config.startup_onboarding = false;
+        }
         let preferences = config.preferences.clone();
         let local_config_diagnostic = config.startup_config_diagnostic.take();
         let overlay = config
@@ -1260,6 +1319,7 @@ impl ClientShellState {
             popup_pending_deadline: None,
             next_request_id: 1,
             pending_requests: HashMap::new(),
+            #[cfg(test)]
             pending_integration_installs: 0,
             pending_notifications: Vec::new(),
             visible_notification: None,
@@ -1414,7 +1474,10 @@ impl ClientShellState {
         self.pane_scroll_targets.clear();
         self.popup_pending = false;
         self.popup_pending_deadline = None;
-        self.pending_integration_installs = 0;
+        #[cfg(test)]
+        {
+            self.pending_integration_installs = 0;
+        }
         self.endpoint_notice_seen.clear();
         self.visible_endpoint_notice = None;
         self.endpoint_error = None;
@@ -1737,16 +1800,6 @@ impl ClientShellState {
             }
         }
         self.snapshot = Some(snapshot);
-        if self.config.acp_profile
-            && self.active_endpoint_id.is_local()
-            && matches!(self.overlay, Some(ClientShellOverlay::Onboarding))
-        {
-            self.open_settings_overlay();
-            self.select_settings_section(
-                ClientSettingsSection::AcpLanguage,
-                &mut ClientShellInput::default(),
-            );
-        }
         self.reconcile_pending_workspace_highlight();
         let pending_surface = self.pending_pane_surface.take();
         if let Some(surface) = pending_surface {
@@ -1811,16 +1864,31 @@ impl ClientShellState {
     }
 
     #[cfg(windows)]
-    pub(in crate::client) fn workspace_host_frame_key(&self) -> Option<(&str, &str)> {
+    pub(in crate::client) fn windows_host_frame_key(
+        &self,
+        cols: u16,
+        rows: u16,
+    ) -> Option<(&str, &str, Option<&str>, Rect)> {
         let snapshot = self.snapshot.as_ref()?;
         let surface = self.pane_surface.as_ref()?;
-        // Do not consume the switch on a placeholder frame while a new pane is starting.
-        if surface.boot_id != snapshot.boot_id || surface.projection_revision != snapshot.revision {
+        // Do not consume a tab switch until the new tab's pane surface is coherent.
+        if surface.boot_id != snapshot.boot_id
+            || surface.projection_revision != snapshot.revision
+            || self.pending_pane_surface.is_some()
+            || self.pane_surface_generation != self.active_snapshot_generation
+        {
             return None;
         }
+        let layout = self.layout(cols, rows);
+        let repaint_area = [layout.pane_surface, layout.tab_bar, layout.mobile_header]
+            .into_iter()
+            .filter(|rect| !rect.is_empty())
+            .reduce(|a, b| a.union(b))?;
         Some((
             snapshot.boot_id.as_str(),
             snapshot.focused_workspace_id.as_deref()?,
+            snapshot.focused_tab_id.as_deref(),
+            repaint_area,
         ))
     }
 

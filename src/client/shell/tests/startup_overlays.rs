@@ -765,7 +765,10 @@ fn update_ready_menu_opens_client_owned_release_notes_and_dismisses_by_version()
     );
     let notes_buffer = notes.to_ratatui_buffer().expect("release notes buffer");
     let title_cell = &notes_buffer[(stack.header.x + 1, stack.header.y)];
-    assert_eq!(title_cell.fg, state.config.palette.text);
+    assert_eq!(
+        title_cell.fg,
+        crate::ui::chrome_modal_palette(&state.config.palette).text
+    );
     assert!(title_cell.modifier.contains(Modifier::BOLD));
     assert_eq!(
         notes_buffer[(state.hits.overlay_primary.x, state.hits.overlay_primary.y)].bg,
@@ -1202,13 +1205,13 @@ fn client_settings_preview_restore_and_endpoint_integrations_are_owned_by_overla
 
     state.open_settings_overlay();
     state.compose(106, 30).expect("settings overlay");
-    for _ in 0..3 {
+    // Theme -> Notifications -> Language; Connections is entered explicitly below.
+    for _ in 0..2 {
         let next = state.handle_input_bytes(b"\t");
         assert!(next.actions.is_empty());
     }
-    if let Some(ClientShellOverlay::Settings(settings)) = &mut state.overlay {
-        settings.section = ClientSettingsSection::Connections;
-    }
+    let mut integrations = ClientShellInput::default();
+    state.select_settings_section(ClientSettingsSection::Connections, &mut integrations);
     if let Some(ClientShellOverlay::Settings(settings)) = &mut state.overlay {
         settings.acp.providers.push(NativeAcpProvider {
             id: "codex-acp".into(),
@@ -1223,7 +1226,10 @@ fn client_settings_preview_restore_and_endpoint_integrations_are_owned_by_overla
             ..Default::default()
         });
     }
-    let integrations = state.handle_input_bytes(b"2");
+    assert!(
+        state.handle_input_bytes(b"2").actions.is_empty(),
+        "switching page does not duplicate the automatic request"
+    );
     let [ClientShellAction::Endpoint { request, .. }] = &integrations.actions[..] else {
         panic!("integration section should request endpoint status");
     };
@@ -1287,7 +1293,12 @@ fn client_settings_preview_restore_and_endpoint_integrations_are_owned_by_overla
         Some(ClientShellOverlay::Settings(_))
     ));
 
-    let install = state.handle_input_bytes(b"\r");
+    assert!(
+        state.handle_input_bytes(b"\r").actions.is_empty(),
+        "CLI Enter must not install hooks"
+    );
+    let mut install = ClientShellInput::default();
+    state.install_connection_hook(&mut install);
     assert_eq!(install.actions.len(), 1);
     assert!(matches!(
         &install.actions[0],
@@ -1362,7 +1373,7 @@ fn native_locale_switch_repaints_menu_and_settings_without_reopening() {
     let settings = state.compose(52, 26).expect("Chinese settings");
     let text = strip(&settings);
     assert!(
-        text.contains("设置") && text.contains("语言") && text.contains("状态图标"),
+        text.contains("设置") && text.contains("语言") && text.contains("通知"),
         "{text}"
     );
     assert!(state
@@ -1377,7 +1388,7 @@ fn native_locale_switch_repaints_menu_and_settings_without_reopening() {
         .expect("English settings without closing");
     let text = strip(&settings);
     assert!(
-        text.contains("settings") && text.contains("language") && text.contains("indicators"),
+        text.contains("settings") && text.contains("language") && text.contains("notifications"),
         "{text}"
     );
     assert!(!text.contains("设置"));
@@ -1469,7 +1480,65 @@ fn theme_and_language_use_the_requested_footer_geometry() {
     let sound = state.compose(106, 40).expect("sound footer");
     let sound = sound.to_ratatui_buffer().unwrap();
     let close = state.hits.overlay_cancel;
-    assert_eq!(strip(&sound, close.y - 1), lang_hint);
+    assert!(strip(&sound, close.y - 1).contains("1/2/3 Notification pages"));
+    assert!(!lang_hint.contains("Notification pages"));
+}
+
+#[test]
+fn notification_pages_switch_by_click_and_key_without_becoming_top_level_tabs() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(surface());
+    state.open_settings_overlay();
+    state.compose(106, 40).unwrap();
+    assert_eq!(state.hits.settings_tabs.len(), 5);
+    let outer = state
+        .hits
+        .settings_tabs
+        .iter()
+        .find(|(_, page)| *page == ClientSettingsSection::Indicators)
+        .unwrap()
+        .0;
+    let click = |state: &mut ClientShellState, rect: Rect| {
+        state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: rect.x + 1,
+            row: rect.y,
+            modifiers: KeyModifiers::empty(),
+        })]);
+    };
+    click(&mut state, outer);
+    let frame = state.compose(106, 40).unwrap();
+    let text = frame
+        .cells
+        .iter()
+        .map(|cell| cell.symbol.as_str())
+        .collect::<String>();
+    assert!(
+        text.contains("1 Agent status icons")
+            && text.contains("2 Sound alerts")
+            && text.contains("3 Popup notifications")
+    );
+    state.handle_input_bytes(b"2");
+    assert!(
+        matches!(&state.overlay, Some(ClientShellOverlay::Settings(s)) if s.section == ClientSettingsSection::Sound)
+    );
+    state.compose(106, 40).unwrap();
+    let popup = state
+        .hits
+        .settings_tabs
+        .iter()
+        .find(|(_, page)| *page == ClientSettingsSection::Toast)
+        .unwrap()
+        .0;
+    click(&mut state, popup);
+    assert!(
+        matches!(&state.overlay, Some(ClientShellOverlay::Settings(s)) if s.section == ClientSettingsSection::Toast)
+    );
+    state.handle_input_bytes(b"\t");
+    assert!(
+        matches!(&state.overlay, Some(ClientShellOverlay::Settings(s)) if s.section == ClientSettingsSection::AcpLanguage)
+    );
 }
 
 #[test]

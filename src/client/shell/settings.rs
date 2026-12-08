@@ -3,6 +3,15 @@ use crate::i18n::{self, tr};
 use crossterm::event::{KeyCode, KeyModifiers};
 
 pub(super) fn native_acp_settings(args: &[&str]) -> Result<NativeAcpSettings, String> {
+    native_acp_settings_with_input(args, None)
+}
+
+pub(super) fn native_acp_settings_with_input(
+    args: &[&str],
+    input: Option<&str>,
+) -> Result<NativeAcpSettings, String> {
+    use std::io::Write;
+    use std::process::Stdio;
     let helper = std::env::var_os("HERDR_ACP_SETTINGS_HELPER").ok_or(tr(
         "Start Herdr with Start-Herdr-ACP.cmd to load these settings.",
         "请从 Start-Herdr-ACP.cmd 启动以加载设置。",
@@ -22,7 +31,29 @@ pub(super) fn native_acp_settings(args: &[&str]) -> Result<NativeAcpSettings, St
         use std::os::windows::process::CommandExt;
         process.creation_flags(0x08000000);
     }
-    let output = process.output().map_err(|error| {
+    let output = if let Some(input) = input {
+        (|| -> std::io::Result<_> {
+            let mut child = process
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()?;
+            let write = child
+                .stdin
+                .take()
+                .ok_or_else(|| std::io::Error::other("no input pipe"))
+                .and_then(|mut stdin| stdin.write_all(input.as_bytes()));
+            let output = child.wait_with_output()?;
+            // Keep structured errors emitted by a helper that rejected input.
+            if output.stdout.is_empty() {
+                write?;
+            }
+            Ok(output)
+        })()
+    } else {
+        process.output()
+    }
+    .map_err(|error| {
         format!(
             "{} {error}",
             tr(
@@ -136,6 +167,7 @@ fn toast_index(delivery: crate::config::ToastDelivery) -> usize {
     }
 }
 
+#[cfg(test)]
 pub(super) fn integration_needs_install(info: &crate::api::schema::IntegrationInfo) -> bool {
     info.state == crate::api::schema::IntegrationState::Outdated
         || info.available && info.state == crate::api::schema::IntegrationState::NotInstalled
@@ -143,6 +175,7 @@ pub(super) fn integration_needs_install(info: &crate::api::schema::IntegrationIn
 
 pub(super) struct ConnectionRow<'a> {
     pub(super) provider: std::borrow::Cow<'a, NativeAcpProvider>,
+    #[cfg(test)]
     pub(super) integration: Option<&'a crate::api::schema::IntegrationInfo>,
 }
 
@@ -180,14 +213,59 @@ fn provider_matches_integration(
     })
 }
 
+/// Row grouping is the same policy used by the contextual shortcuts.
 pub(super) fn cli_status(provider: &NativeAcpProvider) -> (&'static str, u8) {
     if provider.cli_state != "installed" {
         ("missing", 2)
     } else if provider.login_state == "logged-in" {
         ("logged-in", 0)
     } else {
-        ("logged-out", 1)
+        ("installed", 1)
     }
+}
+
+pub(super) fn acp_is_ready(provider: &NativeAcpProvider) -> bool {
+    matches!(provider.acp_state.as_str(), "configured" | "verified")
+}
+
+pub(super) fn connection_actions(settings: &ClientSettingsOverlay) -> Vec<AcpUiAction> {
+    connection_rows(settings)
+        .get(settings.selected)
+        .map_or_else(Vec::new, |row| {
+            connection_actions_for_row(settings, &row.provider)
+        })
+}
+
+/// Esc and the ACP/CLI page switches belong to shared settings chrome,
+/// not to the commands available on the currently selected row.
+pub(super) fn connection_actions_for_row(
+    settings: &ClientSettingsOverlay,
+    provider: &NativeAcpProvider,
+) -> Vec<AcpUiAction> {
+    use AcpUiAction::{Assist, Docs, Download, Login, Logout, SetLead};
+    let mut actions = vec![Docs];
+    if settings.acp_manage.remote_hooks {
+        return actions;
+    }
+    let status = cli_status(provider).0;
+    match settings.acp_manage.page {
+        AcpPage::Acp => {
+            let ready = acp_is_ready(provider);
+            let is_lead = settings.acp.adapter.as_deref() == Some(provider.id.as_str());
+            if status == "logged-in" && (!ready || !is_lead) {
+                actions.push(SetLead);
+            }
+            if !ready && status != "missing" {
+                actions.push(Assist);
+            }
+        }
+        AcpPage::Cli => match status {
+            "logged-in" => actions.push(Logout),
+            "installed" => actions.push(Login),
+            _ => actions.push(Download),
+        },
+    }
+    actions
 }
 
 pub(super) fn connection_rows(settings: &ClientSettingsOverlay) -> Vec<ConnectionRow<'_>> {
@@ -200,6 +278,7 @@ pub(super) fn connection_rows(settings: &ClientSettingsOverlay) -> Vec<Connectio
             .filter(|provider| provider.cli_state == "installed")
             .map(|provider| ConnectionRow {
                 provider: Cow::Borrowed(provider),
+                #[cfg(test)]
                 integration: None,
             })
             .collect();
@@ -245,6 +324,7 @@ pub(super) fn connection_rows(settings: &ClientSettingsOverlay) -> Vec<Connectio
             };
             ConnectionRow {
                 provider,
+                #[cfg(test)]
                 integration,
             }
         })
@@ -273,6 +353,7 @@ pub(super) fn connection_rows(settings: &ClientSettingsOverlay) -> Vec<Connectio
                     .into(),
                     ..NativeAcpProvider::default()
                 }),
+                #[cfg(test)]
                 integration: Some(integration),
             });
         }
@@ -301,13 +382,98 @@ pub(super) fn select_connection_id(settings: &mut ClientSettingsOverlay, preferr
     settings.selected = index;
 }
 
+#[derive(Debug)]
+pub(super) struct LanguageSave {
+    desired: &'static str,
+    result: std::sync::mpsc::Receiver<Result<NativeAcpSettings, String>>,
+}
+
 impl ClientShellState {
+    fn queue_language_save(&mut self, outcome: &mut ClientShellInput) {
+        let Some(ClientShellOverlay::Settings(settings)) = self.overlay.as_mut() else {
+            return;
+        };
+        if settings.language_save.is_some() {
+            return;
+        }
+        let desired = if settings.selected == 0 {
+            "zh-CN"
+        } else {
+            "en"
+        };
+        let (sender, result) = std::sync::mpsc::channel();
+        match std::thread::Builder::new()
+            .name("herdr-save-language".into())
+            .spawn(move || {
+                // This action only persists the locale; it does not enumerate ACPs.
+                let _ = sender.send(native_acp_settings(&["language", desired]));
+            }) {
+            Ok(_) => {
+                settings.language_save = Some(LanguageSave { desired, result });
+                settings.acp_message = None;
+            }
+            Err(error) => {
+                settings.acp_message = Some(format!(
+                    "{} {error}",
+                    tr("Could not start saving the language.", "无法开始保存语言。",)
+                ));
+            }
+        }
+        outcome.repaint = true;
+    }
+
+    pub(super) fn tick_language_save(&mut self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        let Some(ClientShellOverlay::Settings(settings)) = self.overlay.as_mut() else {
+            return false;
+        };
+        let Some(save) = settings.language_save.as_ref() else {
+            return false;
+        };
+        let result = match save.result.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err(tr(
+                "The language was not saved. Press Enter to retry.",
+                "语言未保存。按 Enter 重试。",
+            )
+            .into()),
+        };
+        let desired = save.desired;
+        settings.language_save = None;
+        match result {
+            Ok(reply) if reply.language == desired && reply.error.is_none() => {
+                i18n::set_language(desired);
+                settings.acp.language = desired.into();
+                settings.acp_message = Some(
+                    tr(
+                        "Saved. Herdr's interface language changed.",
+                        "已保存。Herdr 界面语言已切换。",
+                    )
+                    .into(),
+                );
+            }
+            Ok(reply) => {
+                settings.acp_message = Some(reply.error.unwrap_or_else(|| {
+                    tr(
+                        "The language helper did not confirm the selection. Press Enter to retry.",
+                        "设置程序未确认语言选择。按 Enter 重试。",
+                    )
+                    .into()
+                }));
+            }
+            Err(error) => settings.acp_message = Some(error),
+        }
+        true
+    }
+
     pub(super) fn open_settings_overlay(&mut self) {
         self.overlay = Some(ClientShellOverlay::Settings(Box::new(
             ClientSettingsOverlay {
                 section: ClientSettingsSection::Theme,
                 selected: theme_index(&self.config.theme_name, &self.config.appearance),
                 appearance_editor: Default::default(),
+                communication: Default::default(),
                 appearance: self.config.appearance.clone(),
                 original_theme_name: self.config.theme_name.clone(),
                 original_palette: self.config.palette.clone(),
@@ -321,10 +487,8 @@ impl ClientShellState {
                     ..NativeAcpSettings::default()
                 },
                 acp_message: None,
+                language_save: None,
                 acp_manage: AcpManage {
-                    setup: self.config.startup_onboarding
-                        && self.config.acp_profile
-                        && self.active_endpoint_id.is_local(),
                     remote_hooks: !self.active_endpoint_id.is_local(),
                     ..AcpManage::default()
                 },
@@ -340,7 +504,9 @@ impl ClientShellState {
             ClientSettingsSection::Indicators => indicator_index(self.config.status_indicators),
             ClientSettingsSection::Sound => usize::from(!self.config.sound_enabled),
             ClientSettingsSection::Toast => toast_index(self.config.toast_delivery),
-            ClientSettingsSection::AcpLanguage | ClientSettingsSection::Connections => 0,
+            ClientSettingsSection::AcpLanguage
+            | ClientSettingsSection::Connections
+            | ClientSettingsSection::Communication => 0,
         }
     }
 
@@ -350,14 +516,20 @@ impl ClientShellState {
         outcome: &mut ClientShellInput,
     ) {
         if matches!(self.overlay.as_ref(), Some(ClientShellOverlay::Settings(settings))
-            if settings.acp_manage.busy.is_some()
+            if settings.acp_manage.blocking()
                 || settings.acp_manage.edit.is_some()
-                || settings.acp_manage.confirm.is_some())
+                || settings.communication.exclusive()
+                || settings.language_save.is_some())
         {
             return;
         }
         let selected = self.selected_index_for_settings_section(section);
         if let Some(ClientShellOverlay::Settings(settings)) = self.overlay.as_mut() {
+            if settings.section != section {
+                settings.acp_manage.confirm = None;
+                settings.acp_manage.proposal = None;
+                settings.acp_manage.login_open = None;
+            }
             settings.section = section;
             settings.selected = selected;
             settings.acp_message = None;
@@ -366,20 +538,12 @@ impl ClientShellState {
                 settings.selected = usize::from(!i18n::is_zh());
             }
         }
+        if section == ClientSettingsSection::Communication {
+            self.open_communication_settings();
+        }
         if section == ClientSettingsSection::Connections {
-            let (cli, inventory) = match self.overlay.as_ref() {
-                Some(ClientShellOverlay::Settings(settings)) => (
-                    settings.acp_manage.page == AcpPage::Cli,
-                    settings.acp.providers.is_empty(),
-                ),
-                _ => (false, false),
-            };
-            if cli {
-                self.queue_integration_list(outcome, true);
-            }
-            if inventory {
-                self.handle_acp_action(AcpUiAction::Scan, outcome);
-            }
+            self.queue_integration_list(outcome, true);
+            self.handle_acp_action(AcpUiAction::Scan, outcome);
         }
         outcome.repaint = true;
     }
@@ -390,7 +554,7 @@ impl ClientShellState {
         };
         let current = ClientSettingsSection::ALL
             .iter()
-            .position(|section| *section == settings.section)
+            .position(|section| *section == settings.section.tab_section())
             .unwrap_or(0);
         let next = (current as isize + delta).rem_euclid(ClientSettingsSection::ALL.len() as isize)
             as usize;
@@ -405,6 +569,7 @@ impl ClientShellState {
                 ClientSettingsSection::Toast => 4,
                 ClientSettingsSection::AcpLanguage => 2,
                 ClientSettingsSection::Connections => connection_rows(settings).len(),
+                ClientSettingsSection::Communication => 0,
             },
             _ => 0,
         }
@@ -417,7 +582,8 @@ impl ClientShellState {
         };
         if settings.acp_manage.confirm.is_some()
             || settings.acp_manage.edit.is_some()
-            || settings.acp_manage.busy.is_some()
+            || settings.acp_manage.blocking()
+            || settings.language_save.is_some()
         {
             return;
         }
@@ -437,7 +603,8 @@ impl ClientShellState {
         if let Some(ClientShellOverlay::Settings(settings)) = self.overlay.as_mut() {
             if settings.acp_manage.confirm.is_some()
                 || settings.acp_manage.edit.is_some()
-                || settings.acp_manage.busy.is_some()
+                || settings.acp_manage.blocking()
+                || settings.language_save.is_some()
             {
                 return;
             }
@@ -474,8 +641,11 @@ impl ClientShellState {
     }
 
     pub(super) fn cancel_settings_overlay(&mut self) {
+        if self.cancel_communication_edit() {
+            return;
+        }
         if matches!(self.overlay.as_ref(), Some(ClientShellOverlay::Settings(settings))
-            if settings.acp_manage.busy.is_some())
+            if settings.acp_manage.blocking() || settings.language_save.is_some())
         {
             return;
         }
@@ -614,59 +784,19 @@ impl ClientShellState {
                     outcome,
                 );
             }
-            ClientSettingsSection::AcpLanguage => {
-                let result =
-                    native_acp_settings(&["language", if selected == 0 { "zh-CN" } else { "en" }]);
-                if let Some(ClientShellOverlay::Settings(settings)) = self.overlay.as_mut() {
-                    match result {
-                        Ok(snapshot) => {
-                            i18n::set_language(&snapshot.language);
-                            if settings.acp_manage.setup {
-                                self.open_connection_cli(outcome);
-                                outcome.repaint = true;
-                                return;
-                            }
-                            settings.acp.language = snapshot.language;
-                            settings.acp_message = Some(
-                                tr(
-                                    "Saved. Herdr's interface language changed.",
-                                    "已保存。Herdr 界面语言已切换。",
-                                )
-                                .into(),
-                            );
-                        }
-                        Err(error) => settings.acp_message = Some(error),
-                    }
-                }
-                outcome.repaint = true;
-            }
+            ClientSettingsSection::AcpLanguage => self.queue_language_save(outcome),
+            ClientSettingsSection::Communication => self
+                .handle_communication_action(super::communication_settings::Action::Save, outcome),
             ClientSettingsSection::Connections => {
-                let rows = connection_rows(settings);
-                let selected_row = rows.get(settings.selected);
-                let row = selected_row.map(|row| row.provider.as_ref());
                 let action = if settings.acp_manage.edit.is_some() {
                     AcpUiAction::Submit
                 } else if settings.acp_manage.confirm.is_some() {
                     AcpUiAction::Accept
-                } else if settings.acp_manage.page == AcpPage::Cli {
-                    if row.is_some_and(|row| row.cli_state == "missing" && row.download.is_some()) {
-                        AcpUiAction::Download
-                    } else if selected_row
-                        .and_then(|row| row.integration)
-                        .is_some_and(integration_needs_install)
-                    {
-                        AcpUiAction::InstallHook
-                    } else {
-                        return;
-                    }
-                } else if row
-                    .is_some_and(|row| matches!(row.acp_state.as_str(), "configured" | "verified"))
-                {
+                } else if connection_actions(settings).contains(&AcpUiAction::SetLead) {
                     AcpUiAction::SetLead
                 } else {
-                    AcpUiAction::Create
+                    return;
                 };
-                drop(rows);
                 self.handle_acp_action(action, outcome);
             }
         }
@@ -705,6 +835,7 @@ impl ClientShellState {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn install_connection_hook(&mut self, outcome: &mut ClientShellInput) {
         if self.pending_integration_installs > 0 {
             return;
@@ -773,6 +904,7 @@ impl ClientShellState {
                 }
                 (true, Vec::new())
             }
+            #[cfg(test)]
             PendingEndpointKind::IntegrationInstall => {
                 let cancelled = result
                     .as_ref()
@@ -820,8 +952,15 @@ impl ClientShellState {
         if !matches!(self.overlay, Some(ClientShellOverlay::Settings(_))) {
             return false;
         }
+        if matches!(self.overlay.as_ref(), Some(ClientShellOverlay::Settings(settings))
+            if settings.language_save.is_some())
+        {
+            return true;
+        }
         let (code, modifiers) = crate::config::normalize_key_combo((key.code, key.modifiers));
-        if self.route_appearance_key(key, code, modifiers, outcome) {
+        if self.route_appearance_key(key, code, modifiers, outcome)
+            || self.route_communication_key(key, code, modifiers, outcome)
+        {
             return true;
         }
         if matches!(self.overlay.as_ref(), Some(ClientShellOverlay::Settings(settings))
@@ -829,6 +968,19 @@ impl ClientShellState {
             && self.route_acp_settings_key(key, code, modifiers, outcome)
         {
             return true;
+        }
+        match code {
+            KeyCode::Char(page @ '1'..='3')
+                if modifiers.is_empty()
+                    && key.kind != crossterm::event::KeyEventKind::Release
+                    && matches!(&self.overlay, Some(ClientShellOverlay::Settings(s)) if s.section.is_notification()) =>
+            {
+                let section =
+                    ClientSettingsSection::NOTIFICATION_PAGES[(page as u8 - b'1') as usize];
+                self.select_settings_section(section, outcome);
+                return true;
+            }
+            _ => {}
         }
         if code == KeyCode::Esc {
             if !matches!(
@@ -866,11 +1018,110 @@ impl ClientShellState {
         if matches!(code, KeyCode::Enter | KeyCode::Char(' ')) && modifiers.is_empty() {
             let is_language = matches!(self.overlay.as_ref(), Some(ClientShellOverlay::Settings(settings))
                 if settings.section == ClientSettingsSection::AcpLanguage);
-            if code == KeyCode::Enter || !is_language {
+            let is_connections = matches!(self.overlay.as_ref(), Some(ClientShellOverlay::Settings(settings))
+                if settings.section == ClientSettingsSection::Connections);
+            if code == KeyCode::Enter || (!is_language && !is_connections) {
                 self.apply_settings_choice(outcome);
             }
             return true;
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod language_save_tests {
+    use super::*;
+
+    fn open_language() -> ClientShellState {
+        i18n::set_language("en");
+        let mut config =
+            ClientShellConfig::from_config(&Config::default()).with_startup_onboarding(true);
+        config.acp_profile = true;
+        let mut state = ClientShellState::new(config);
+        state.set_snapshot(Box::new(super::super::tests::snapshot()));
+        state.set_pane_surface(super::super::tests::surface());
+        assert!(
+            state.overlay.is_none(),
+            "ACP startup must not open settings"
+        );
+        state.open_settings_overlay();
+        state.select_settings_section(
+            ClientSettingsSection::AcpLanguage,
+            &mut ClientShellInput::default(),
+        );
+        state
+    }
+
+    type Reply = std::sync::mpsc::Sender<Result<NativeAcpSettings, String>>;
+
+    fn hold_language_save(state: &mut ClientShellState) -> Reply {
+        let (send, result) = std::sync::mpsc::channel();
+        let Some(ClientShellOverlay::Settings(settings)) = state.overlay.as_mut() else {
+            panic!("language settings must be open");
+        };
+        assert_eq!(settings.section, ClientSettingsSection::AcpLanguage);
+        settings.selected = 0;
+        settings.language_save = Some(LanguageSave {
+            desired: "zh-CN",
+            result,
+        });
+        send
+    }
+
+    #[test]
+    fn language_enter_stays_responsive_and_does_not_open_connections() {
+        let mut state = open_language();
+        let send = hold_language_save(&mut state);
+        let repaint = state.compose(96, 30).expect("pending language frame");
+        let text = repaint
+            .cells
+            .iter()
+            .map(|cell| cell.symbol.as_str())
+            .collect::<String>();
+        assert!(text.contains("Saving language"), "{text}");
+        assert!(state.hits.settings_choices.is_empty());
+        assert!(!state.tick_language_save());
+        assert!(state.handle_input_bytes(b"\r").actions.is_empty());
+        assert_eq!(i18n::language(), "en");
+        send.send(Ok(NativeAcpSettings {
+            language: "zh-CN".into(),
+            ..Default::default()
+        }))
+        .unwrap();
+        let mut outcome = ClientShellInput::default();
+        assert!(state.tick_acp_settings(&mut outcome));
+        assert!(outcome.actions.is_empty());
+        assert_eq!(i18n::language(), "zh-CN");
+        assert!(
+            matches!(&state.overlay, Some(ClientShellOverlay::Settings(settings))
+            if settings.section == ClientSettingsSection::AcpLanguage
+                && settings.acp_manage.busy.is_none()
+                && !settings.loading_integrations
+                && settings.language_save.is_none())
+        );
+    }
+
+    #[test]
+    fn failed_or_mismatched_language_save_keeps_the_page_and_current_locale() {
+        for response in [
+            Err("storage denied".into()),
+            Ok(NativeAcpSettings {
+                language: "en".into(),
+                ..Default::default()
+            }),
+        ] {
+            let mut state = open_language();
+            hold_language_save(&mut state).send(response).unwrap();
+            assert!(state.tick_language_save());
+            assert_eq!(i18n::language(), "en");
+            assert!(
+                matches!(&state.overlay, Some(ClientShellOverlay::Settings(settings))
+                if settings.section == ClientSettingsSection::AcpLanguage
+                    && settings.acp.language == "en"
+                    && settings.language_save.is_none()
+                    && settings.acp_message.is_some())
+            );
+        }
     }
 }

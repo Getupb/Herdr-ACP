@@ -938,7 +938,7 @@ fn copy_search_owns_prompt_repeat_highlights_selection_and_restore() {
 }
 
 #[test]
-fn navigator_workspace_headings_use_the_active_themes_primary_text() {
+fn navigator_workspace_headings_use_the_card_primary_text() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     state.config.theme_runtime.auto_switch = false;
     state.set_snapshot(Box::new(snapshot()));
@@ -959,7 +959,10 @@ fn navigator_workspace_headings_use_the_active_themes_primary_text() {
             .expect("workspace heading");
         let position = cell_symbol_position(&frame, *rect, "client-shell");
         let buffer = frame.to_ratatui_buffer().expect("buffer");
-        assert_eq!(buffer[position].fg, state.config.palette.text);
+        assert_eq!(
+            buffer[position].fg,
+            crate::ui::chrome_modal_palette(&state.config.palette).text
+        );
         assert!(buffer[position].modifier.contains(Modifier::BOLD));
     }
 }
@@ -1434,11 +1437,9 @@ fn navigator_scrollbar_click_and_drag_scroll_without_opening_a_destination() {
         .iter()
         .all(|(rect, _)| rect.right() == track.x));
     let buffer = frame.to_ratatui_buffer().expect("buffer");
-    assert_eq!(buffer[(track.x, track.y)].fg, state.config.palette.overlay1);
-    assert_eq!(
-        buffer[(track.x, track.bottom() - 1)].fg,
-        state.config.palette.overlay0
-    );
+    let card = crate::ui::chrome_modal_palette(&state.config.palette);
+    assert_eq!(buffer[(track.x, track.y)].fg, card.overlay1);
+    assert_eq!(buffer[(track.x, track.bottom() - 1)].fg, card.overlay0);
     let mouse = |state: &mut ClientShellState, kind, row| {
         let outcome = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
             kind,
